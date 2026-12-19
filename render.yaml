@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: crypto-movers-api
+    runtime: node
+    region: frankfurt   # Binance blocks US IPs; keep frankfurt or singapore
+    plan: free
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      # --- optional tuning (defaults shown) ---
+      # - key: SPOT_MIN_CHANGE   value: 1.5
+      # - key: TRADE_TARGET      value: 1.5
+      # - key: TRADE_STOP        value: 1
+      # - key: LEARN_HOURS       value: 6
+      # - key: TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID

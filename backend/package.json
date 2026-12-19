@@ -1,0 +1,15 @@
+{
+  "name": "crypto-movers-backend",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "MOCK=1 node src/server.js",
+    "test": "node src/metrics.test.js",
+    "backtest": "node backtest/backtest.js",
+    "train": "node backtest/train.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": { "ws": "^8.18.0" }
+}

@@ -1,0 +1,345 @@
+import { useEffect, useState } from 'react';
+import {
+  Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
+} from 'recharts';
+
+// Set VITE_WS_URL in Vercel, or edit the second URL to your Render service (wss://<name>.onrender.com).
+const WS_URL = import.meta.env.VITE_WS_URL || (location.hostname === 'localhost' ? 'ws://localhost:8080' : 'wss://crypto-movers-api.onrender.com');
+const LINES = ['#4e9bff', '#ffb000', '#c77dff', '#2fd4c0', '#ff7a90']; // fixed order = top-5 slot
+const GRID = '#2a3340';
+const AXIS = { fill: '#8696b0', fontSize: 11 };
+
+const name = (s) => s.replace(/USDT$/, '');
+const pct = (n) => (n == null ? '–' : `${n >= 0.005 ? '▲ +' : n <= -0.005 ? '▼ ' : ''}${Math.abs(n) < 0.005 ? '0.00' : n.toFixed(2)}%`);
+const cls = (n) => (n >= 0.005 ? 'up' : n <= -0.005 ? 'down' : '');
+const usd = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n.toLocaleString());
+const price = (p) => (p >= 1000 ? p.toLocaleString(undefined, { maximumFractionDigits: 2 }) : p >= 1 ? p.toFixed(3) : p.toPrecision(4));
+
+// Table columns (spot only)
+const cols = (c) => [
+  ['Price', (r) => `$${price(r.price)}`],
+  [`${c.windowMin}m`, (r) => <span className={cls(r.change)}>{pct(r.change)}</span>],
+  ['15m', (r) => <span className={cls(r.c15)}>{pct(r.c15)}</span>],
+  ['5m', (r) => <span className={cls(r.c5)}>{pct(r.c5)}</span>],
+  ['Trend', (r) => `${Math.round(r.consistency * 100)}% up`],
+  ['Pullback', (r) => `${r.pullback.toFixed(2)}%`],
+  ['24h', (r) => <span className={cls(r.change24)}>{pct(r.change24)}</span>],
+  ['24h vol', (r) => `$${usd(r.volume24h)}`],
+  ['Win prob', (r) => (r.prob == null ? '–' : `${Math.round(r.prob * 100)}%`)],
+  ['Score', (r, max) => (<>{r.score.toFixed(2)}<span className="bar" style={{ width: Math.max(2, (r.score / max) * 40) }} /></>)],
+];
+const strength = (r) => (!r.qualified ? 'Watch' : r.consistency >= 0.8 && r.pullback <= 0.3 && r.c5 > 0 ? 'Strong' : 'Good');
+
+function useFeed() {
+  const [snap, setSnap] = useState(null);
+  const [live, setLive] = useState(false);
+  useEffect(() => {
+    let ws, timer, dead = false;
+    const open = () => {
+      ws = new WebSocket(`${WS_URL}?mode=spot`);
+      ws.onopen = () => setLive(true);
+      ws.onmessage = (e) => {
+        setSnap(JSON.parse(e.data));
+      };
+      ws.onclose = () => {
+        setLive(false);
+        if (!dead) timer = setTimeout(open, 2000);
+      };
+    };
+    open();
+    return () => ((dead = true), clearTimeout(timer), ws.close());
+  }, []);
+  return { snap, live };
+}
+
+const Tip = ({ active, payload, label, unit = '%' }) =>
+  active && payload?.length ? (
+    <div className="tip">
+      {label != null && <div>{label}</div>}
+      {payload.map((p) => (
+        <div key={p.dataKey} style={{ color: p.color || p.payload?.fill }}>
+          {name(String(p.name))}: {typeof p.value === 'number' ? p.value.toFixed(2) : p.value}
+          {unit}
+        </div>
+      ))}
+    </div>
+  ) : null;
+
+function Spark({ data, up }) {
+  const lo = Math.min(...data), hi = Math.max(...data), w = 80, h = 24;
+  const pts = data.map((v, i) => `${(i / (data.length - 1)) * w},${h - 2 - ((v - lo) / (hi - lo || 1)) * (h - 4)}`).join(' ');
+  return (
+    <svg width={w} height={h} style={{ verticalAlign: 'middle' }}>
+      <polyline points={pts} fill="none" stroke={up ? '#2fbf8a' : '#ef6a6a'} strokeWidth="1.5" />
+    </svg>
+  );
+}
+
+function Plan({ r, trade }) {
+  const [cap, setCap] = useState(100), [tp, setTp] = useState(trade.target), [sl, setSl] = useState(trade.stop);
+  const FEE = 0.2; // Binance 0.1% per side
+  const win = (cap * (tp - FEE)) / 100, loss = (cap * (sl + FEE)) / 100;
+  const be = win + loss > 0 ? Math.round((loss / (win + loss)) * 100) : 100;
+  const num = (set) => (e) => set(Math.max(0, +e.target.value || 0));
+  return (
+    <div className="card">
+      <h2>{name(r.symbol)} · trade plan (1h hold)</h2>
+      <div className="inputs">
+        <label>Capital $<input type="number" value={cap} onChange={num(setCap)} /></label>
+        <label>Target %<input type="number" step="0.1" value={tp} onChange={num(setTp)} /></label>
+        <label>Stop %<input type="number" step="0.1" value={sl} onChange={num(setSl)} /></label>
+      </div>
+      <table>
+        <tbody>
+          <tr><td>Buy near</td><td>${price(r.price)}</td></tr>
+          <tr><td>Sell target</td><td className="up">${price(r.price * (1 + tp / 100))}</td></tr>
+          <tr><td>Stop-loss</td><td className="down">${price(r.price * (1 - sl / 100))}</td></tr>
+          <tr><td>Profit if target hit (after fees)</td><td className="up">+${win.toFixed(2)}</td></tr>
+          <tr><td>Loss if stop hit (after fees)</td><td className="down">−${loss.toFixed(2)}</td></tr>
+          <tr><td>Must win at least</td><td>{be}% of trades</td></tr>
+        </tbody>
+      </table>
+      <div className="sub" style={{ marginTop: 8 }}>
+        Set the stop-loss order when you buy. A signal is a probability, not a promise — any trade can lose. Run the backtest to see how often this rule actually hit its target.
+      </div>
+    </div>
+  );
+}
+
+const ago = (t) => (t ? `${Math.max(1, Math.round((Date.now() - t) / 60000))}m ago` : 'not yet');
+
+function Scorecard({ sc, cfg }) {
+  const f = (n) => `${n >= 0 ? '+' : ''}${n.toFixed(2)}%`;
+  return (
+    <div className="card">
+      <h2>Live scorecard · real signals from this server</h2>
+      {sc.n === 0 ? (
+        <div className="sub">Tracking {sc.pending} signal{sc.pending === 1 ? '' : 's'}; results appear within {cfg.trade.horizonMin ?? 60} min. Each signal is scored like the trade plan: target +{cfg.trade.target}%, stop −{cfg.trade.stop}%, else sell after 1h.</div>
+      ) : (
+        <>
+          <div className="kv" style={{ gridTemplateColumns: 'repeat(4,1fr)' }}>
+            <div><span>Signals</span><b>{sc.n}</b></div>
+            <div><span>Target</span><b className="up">{Math.round(sc.target * 100)}%</b></div>
+            <div><span>Stop</span><b className="down">{Math.round(sc.stop * 100)}%</b></div>
+            <div><span>Avg net</span><b className={cls(sc.net)}>{f(sc.net)}</b></div>
+          </div>
+          {sc.recent.map((r) => (
+            <div className="alert" key={r.symbol + r.tEnd}>
+              <span>{name(r.symbol)} <span className="sub">{r.how}</span></span>
+              <span className={cls(r.net)}>{f(r.net)}</span>
+            </div>
+          ))}
+        </>
+      )}
+      <div className="sub" style={{ marginTop: 8 }}>Resets if the server restarts. Avg net is after {cfg.trade.cost}% costs.</div>
+    </div>
+  );
+}
+
+function Detail({ r, cfg }) {
+  const label = { c1: '1m', c5: '5m', c15: '15m', c60: '1h' };
+  const pos = r.high24 > r.low24 ? ((r.price - r.low24) / (r.high24 - r.low24)) * 100 : 50;
+  return (
+    <div className="card">
+      <h2>{name(r.symbol)} · detail</h2>
+      <div className="big">${price(r.price)}</div>
+      <div className={cls(r.change24)}>{pct(r.change24)} <span className="sub">24h</span></div>
+      <div className="kv">
+        {['c5', 'c15', 'c60', 'consistency'].map((k) => (
+          <div key={k}>
+            <span>{k === 'consistency' ? 'Trend' : label[k]}</span>
+            {k === 'consistency' ? `${Math.round(r.consistency * 100)}%` : <b className={cls(r[k])}>{pct(r[k])}</b>}
+          </div>
+        ))}
+      </div>
+      <div className="sub">24h range</div>
+      <div className="range"><i style={{ left: `calc(${Math.min(100, Math.max(0, pos))}% - 1px)` }} /></div>
+      <div className="sub" style={{ display: 'flex', justifyContent: 'space-between' }}>
+        <span>${price(r.low24)}</span><span>${price(r.high24)}</span>
+      </div>
+      <div className="sub" style={{ margin: '10px 0 4px' }}>Price · last {cfg.windowMin}m · 24h vol ${usd(r.volume24h)}</div>
+      <ResponsiveContainer width="100%" height={110}>
+        <AreaChart data={r.spark.map((v, i) => ({ i, v }))}>
+          <defs>
+            <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.4} />
+              <stop offset="100%" stopColor="var(--accent)" stopOpacity={0} />
+            </linearGradient>
+          </defs>
+          <YAxis hide domain={['dataMin', 'dataMax']} />
+          <Tooltip content={<Tip unit="" />} />
+          <Area dataKey="v" name="Price" stroke="var(--accent)" strokeWidth={2} fill="url(#g)" isAnimationActive={false} />
+        </AreaChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+export default function App() {
+  const [selected, setSelected] = useState(null);
+  const { snap, live } = useFeed();
+
+  useEffect(() => {
+    document.documentElement.dataset.mode = 'spot';
+    document.title = 'Spot Signals · Live';
+  }, []);
+
+  const header = (
+    <header>
+      <div>
+        <h1>Crypto Signals · <b>Spot</b></h1>
+        <div className="sub">
+          Binance spot USDT pairs · next-hour momentum picks{snap && ` · 24h volume ≥ $${usd(snap.config.minVolume)}`}
+        </div>
+      </div>
+      <span className={`pill ${live && snap?.connected ? 'on' : 'off'}`}>{live && snap?.connected ? '● Live' : '○ Connecting'}</span>
+    </header>
+  );
+
+  if (!snap)
+    return (
+      <div className="wrap">
+        {header}
+        <div className="empty">Connecting to {WS_URL}… (free Render servers can take ~50s to wake up)</div>
+      </div>
+    );
+
+  const { market, top, board, series, alerts, config: cfg } = snap;
+  const syms = Object.keys(series);
+  const lineData = (series[syms[0]] || []).map((_, i) => {
+    const secs = Math.round(((39 - i) / 39) * cfg.windowMin * 60);
+    const row = { label: secs >= 120 ? `-${Math.round(secs / 60)}m` : `-${secs}s` };
+    for (const s of syms) row[s] = series[s][i];
+    return row;
+  });
+  const sel = board.find((r) => r.symbol === selected) ?? board[0];
+  const maxScore = Math.max(...board.map((r) => r.score), 0.01);
+  const columns = [...cols(cfg), ...cfg.customKeys.map((k) => [k, (r) => r.x[k].toFixed(2)])];
+
+  return (
+    <div className="wrap">
+      {header}
+      <div className="rule">
+        <b>Signal rules:</b> up ≥ {cfg.minChange}% in {cfg.windowMin}m · still rising (15m and 5m not negative) · ≥ {Math.round(cfg.minConsistency * 100)}% of steps up ·
+        pullback from high ≤ half the gain. Winners only. Strong / Good / Watch = how clean the trend is. This is a momentum filter,{' '}
+        <b>not a guarantee</b>: any trade can lose, so always use a stop-loss.
+      </div>
+
+      {cfg.learn?.enabled && (
+        <div className="rule">
+          <b>Auto-learning:</b> {cfg.learn.running ? 'training now…' : `last trained ${ago(cfg.learn.lastRun)}`}
+          {cfg.learn.lastVerdict && ` · ${cfg.learn.lastVerdict}`}
+          {cfg.learn.lastError && ` · last run failed (${cfg.learn.lastError})`} · retrains every few hours on fresh Binance data.
+        </div>
+      )}
+
+      {cfg.model?.enabled && (
+        <div className="rule">
+          <b>Self-learned model active:</b> trained {new Date(cfg.model.trainedAt).toLocaleDateString()} on {cfg.model.samples} past signals. On data it never saw, picks with
+          p ≥ {Math.round(cfg.model.threshold * 100)}% hit their target {Math.round(cfg.model.test.win * 100)}% of the time (plain rule: {Math.round(cfg.model.test.ruleWin * 100)}%).
+          Past results, not a promise. Retrain regularly with <code>npm run train</code>.
+        </div>
+      )}
+
+      {snap.warm < 0.97 && (
+        <div className="card empty">Collecting history… {Math.round(snap.warm * 100)}% of the {cfg.windowMin}m window.</div>
+      )}
+
+      {board.length > 0 && (
+        <div className="grid">
+          <div className="card s4">
+            <h2>Signals now</h2>
+            <div className="stat" style={{ color: market.qualified ? 'var(--accent)' : undefined }}>{market.qualified}</div>
+            <div className="sub">{market.qualified ? 'pass every rule' : 'none pass every rule — showing strongest winners (Watch)'} · {market.count} pairs scanned</div>
+          </div>
+          <div className="card s4">
+            <h2>Best pick</h2>
+            <div className="stat">{name(top[0].symbol)} <span className="sub">${price(top[0].price)}</span></div>
+            <div className={cls(top[0].change)}>{pct(top[0].change)} in {cfg.windowMin}m · {strength(top[0])}</div>
+          </div>
+          <div className="card s4">
+            <h2>Market (1h)</h2>
+            <div className={`stat ${cls(market.avg)}`}>{pct(market.avg)}</div>
+            <div className="sub">{market.up} of {market.count} pairs up</div>
+          </div>
+
+          <div className="card s8">
+            <h2>Top 5 picks · price path over {cfg.windowMin}m (% from start)</h2>
+            <ResponsiveContainer width="100%" height={290}>
+              <LineChart data={lineData}>
+                <CartesianGrid stroke={GRID} vertical={false} />
+                <XAxis dataKey="label" tick={AXIS} interval={7} stroke={GRID} />
+                <YAxis tick={AXIS} unit="%" stroke={GRID} width={50} />
+                <Tooltip content={<Tip />} />
+                <Legend formatter={(v) => name(v)} />
+                {syms.map((s, k) => (
+                  <Line key={s} dataKey={s} name={s} stroke={LINES[k]} strokeWidth={2} dot={false} isAnimationActive={false} />
+                ))}
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+
+          <div className="card s4">
+            <h2>Top 5 · {cfg.windowMin}m vs 15m change</h2>
+            <ResponsiveContainer width="100%" height={290}>
+              <BarChart data={top.map((r) => ({ ...r, label: name(r.symbol) }))} margin={{ left: -10 }}>
+                <CartesianGrid stroke={GRID} vertical={false} />
+                <XAxis dataKey="label" tick={AXIS} stroke={GRID} />
+                <YAxis tick={AXIS} unit="%" stroke={GRID} />
+                <Tooltip content={<Tip />} cursor={{ fill: 'var(--accent-bg)' }} />
+                <Legend />
+                <Bar dataKey="change" name={`${cfg.windowMin}m`} fill="var(--accent)" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="c15" name="15m" fill="#4e9bff" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+
+          <div className="card s8">
+            <h2>Signals · winners only (click a coin)</h2>
+            <div className="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Coin</th>
+                    <th>Signal</th>
+                    {columns.map(([h]) => <th key={h}>{h}</th>)}
+                    <th>Chart</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {board.map((r) => (
+                    <tr key={r.symbol} className={`${r.qualified ? '' : 'dim'} ${r.symbol === sel.symbol ? 'sel' : ''}`} onClick={() => setSelected(r.symbol)}>
+                      <td>{name(r.symbol)}</td>
+                      <td><span className={`tag ${strength(r)}`}>{strength(r)}</span></td>
+                      {columns.map(([h, f]) => <td key={h}>{f(r, maxScore)}</td>)}
+                      <td><Spark data={r.spark} up={r.change >= 0} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="s4 col">
+            <Plan r={sel} trade={cfg.trade} />
+            <Scorecard sc={snap.scorecard} cfg={cfg} />
+            <Detail r={sel} cfg={cfg} />
+            <div className="card">
+              <h2>Alerts (≥ {cfg.alertPct}%)</h2>
+              <div className="alerts">
+                {alerts.length === 0 && <div className="empty">No alert yet</div>}
+                {alerts.map((a) => (
+                  <div className="alert" key={a.id}>
+                    <span>{name(a.symbol)} <span className="sub">${price(a.price)} · {new Date(a.t).toLocaleTimeString()}</span></span>
+                    <span className={cls(a.change)}>{pct(a.change)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {board.length === 0 && snap.warm >= 0.97 && <div className="card empty">No coin is up right now.</div>}
+    </div>
+  );
+}
