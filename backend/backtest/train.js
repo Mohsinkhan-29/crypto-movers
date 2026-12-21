@@ -9,9 +9,9 @@
 // Re-run it every week or two on fresh data: that is the "self-learning" loop.
 import fs from 'node:fs';
 import { profiles } from '../src/config.js';
-import { baseRule, computeRow } from '../src/metrics.js';
+import { baseRule } from '../src/metrics.js';
 import { FEATURES, featuresOf } from '../src/model.js';
-import { loadData, makeExit } from './data.js';
+import { btcAt, loadData, makeExit, rowAt } from './data.js';
 
 const arg = (k, d) => (process.argv.includes('--' + k) ? +process.argv[process.argv.indexOf('--' + k) + 1] : d);
 const DAYS = arg('days', 90), TOP = arg('top', 60), HORIZON = arg('horizon', 1), TARGET = arg('target', 1.5), STOP = arg('stop', 1), COST = arg('cost', 0.3);
@@ -26,17 +26,19 @@ const syms = Object.keys(data), ref = data[syms[0]];
 const idxOf = Object.fromEntries(syms.map((s) => [s, new Map(data[s].map((c, i) => [c[0], i]))]));
 const samples = [];
 for (let i = DAYC; i + H < ref.length; i += STEP) {
+  const btc = btcAt(data, idxOf, ref[i][0], p);
   for (const s of syms) {
     const k = data[s], j = idxOf[s].get(ref[i][0]);
     if (j == null || j < DAYC || j + H >= k.length || k[j + H][4] - k[j][4] !== H * 300_000) continue;
-    let q = 0;
-    for (let m = j - DAYC + 1; m <= j; m++) q += k[m][5];
-    if (q < p.minVolume) continue;
-    const history = k.slice(j - 13, j + 1).map((c) => ({ t: c[4], p: c[3] }));
-    const row = computeRow(s, { history, q, o: k[j - DAYC][3], h: 0, l: 0 }, ref[i][4], p);
-    if (row.change <= 0 || row.spanMs < p.windowMs * 0.9) continue;
+    const row = rowAt(s, k, j, p, btc);
+    if (!row || row.change <= 0 || row.spanMs < p.windowMs * 0.9) continue;
     const { out, how } = exit(k, j);
-    samples.push({ i, x: featuresOf(row), y: how === 'target' ? 1 : 0, net: out - COST, rule: baseRule(row, p) });
+    samples.push({
+      i, x: featuresOf(row), y: how === 'target' ? 1 : 0, net: out - COST,
+      rule: baseRule(row, p), // momentum + RSI + relative volume + BTC filters (spread is live-only)
+      mom: row.change >= p.minChange, // momentum alone, no extra filters
+      fwd: (k[j + H][3] / k[j][3] - 1) * 100, // plain next-hour return, no stop/target
+    });
   }
 }
 
@@ -87,8 +89,13 @@ const show = (name, r) => console.log(`  ${name.padEnd(28)} n=${String(r.n).padE
 console.log(`\nBreak-even hit rate for +${TARGET}% / -${STOP}% with ${COST}% costs is about ${Math.round(((STOP + COST) / (TARGET + STOP)) * 100)}%\n`);
 console.log('VALIDATION'); show('all winners', ev(val)); show('plain rule', ev(val.filter((s) => s.rule)));
 const tEv = { all: ev(test), rule: ev(test.filter((s) => s.rule)), model: best ? ev(gate(test, best.t)) : { n: 0, win: 0, net: 0 } };
-console.log('TEST (never seen in training)'); show('all winners', tEv.all); show('plain rule', tEv.rule);
+console.log('TEST (never seen in training)'); show('all winners', tEv.all);
+show('momentum only (no filters)', ev(test.filter((s) => s.mom)));
+show('plain rule (+RSI/vol/BTC)', tEv.rule);
 if (best) show(`rule + model (p >= ${best.t})`, tEv.model);
+const avg = (rows) => (rows.length ? rows.reduce((a, s) => a + s.fwd, 0) / rows.length : 0);
+const fm = avg(test.filter((s) => s.mom)), fr = avg(test.filter((s) => s.rule));
+console.log(`\nContinuation check (TEST): coins up >= ${p.minChange}% in the last hour averaged ${f(fm)} over the NEXT hour (before costs) -> ${fm > 0 ? 'momentum continues' : 'they tend to reverse'}; with all filters ${f(fr)}.`);
 console.log('\nWhat it learned (standardized weights, + = raises win chance):');
 FEATURES.forEach((n, i) => console.log(`  ${n.padEnd(12)} ${w[i] >= 0 ? '+' : ''}${w[i].toFixed(3)}`));
 

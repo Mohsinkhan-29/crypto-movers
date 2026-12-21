@@ -15,12 +15,15 @@ const cls = (n) => (n >= 0.005 ? 'up' : n <= -0.005 ? 'down' : '');
 const usd = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n.toLocaleString());
 const price = (p) => (p >= 1000 ? p.toLocaleString(undefined, { maximumFractionDigits: 2 }) : p >= 1 ? p.toFixed(3) : p.toPrecision(4));
 
-// Table columns (spot only)
+// Table columns (spot only). c = server config (thresholds used to colour the filter columns).
 const cols = (c) => [
   ['Price', (r) => `$${price(r.price)}`],
   [`${c.windowMin}m`, (r) => <span className={cls(r.change)}>{pct(r.change)}</span>],
   ['15m', (r) => <span className={cls(r.c15)}>{pct(r.c15)}</span>],
   ['5m', (r) => <span className={cls(r.c5)}>{pct(r.c5)}</span>],
+  ['RSI', (r) => (r.rsi == null ? '–' : <span className={r.rsi > c.maxRsi ? 'down' : ''}>{r.rsi.toFixed(0)}</span>)],
+  ['Rel vol', (r) => (r.relVol == null ? '–' : <span className={r.relVol >= c.minRelVol ? 'up' : ''}>{r.relVol.toFixed(1)}×</span>)],
+  ['Spread', (r) => (r.spreadPct == null ? '–' : <span className={r.spreadPct > c.maxSpread ? 'down' : ''}>{r.spreadPct.toFixed(3)}%</span>)],
   ['Trend', (r) => `${Math.round(r.consistency * 100)}% up`],
   ['Pullback', (r) => `${r.pullback.toFixed(2)}%`],
   ['24h', (r) => <span className={cls(r.change24)}>{pct(r.change24)}</span>],
@@ -77,7 +80,7 @@ function Spark({ data, up }) {
 
 function Plan({ r, trade }) {
   const [cap, setCap] = useState(100), [tp, setTp] = useState(trade.target), [sl, setSl] = useState(trade.stop);
-  const FEE = 0.2; // Binance 0.1% per side
+  const FEE = 0.2 + (r.spreadPct ?? 0); // Binance 0.1% per side + one spread (buy at ask, sell at bid)
   const win = (cap * (tp - FEE)) / 100, loss = (cap * (sl + FEE)) / 100;
   const be = win + loss > 0 ? Math.round((loss / (win + loss)) * 100) : 100;
   const num = (set) => (e) => set(Math.max(0, +e.target.value || 0));
@@ -94,6 +97,7 @@ function Plan({ r, trade }) {
           <tr><td>Buy near</td><td>${price(r.price)}</td></tr>
           <tr><td>Sell target</td><td className="up">${price(r.price * (1 + tp / 100))}</td></tr>
           <tr><td>Stop-loss</td><td className="down">${price(r.price * (1 - sl / 100))}</td></tr>
+          <tr><td>Fees + spread</td><td>{FEE.toFixed(2)}%</td></tr>
           <tr><td>Profit if target hit (after fees)</td><td className="up">+${win.toFixed(2)}</td></tr>
           <tr><td>Loss if stop hit (after fees)</td><td className="down">−${loss.toFixed(2)}</td></tr>
           <tr><td>Must win at least</td><td>{be}% of trades</td></tr>
@@ -220,9 +224,12 @@ export default function App() {
     <div className="wrap">
       {header}
       <div className="rule">
-        <b>Signal rules:</b> up ≥ {cfg.minChange}% in {cfg.windowMin}m · still rising (15m and 5m not negative) · ≥ {Math.round(cfg.minConsistency * 100)}% of steps up ·
-        pullback from high ≤ half the gain. Winners only. Strong / Good / Watch = how clean the trend is. This is a momentum filter,{' '}
-        <b>not a guarantee</b>: any trade can lose, so always use a stop-loss.
+        <b>Signal rules:</b> up ≥ {cfg.minChange}% in {cfg.windowMin}m · rising on 15m, not falling on 5m · ≥ {Math.round(cfg.minConsistency * 100)}% of steps up · pullback ≤ half the gain ·
+        RSI ≤ {cfg.maxRsi} · volume ≥ {cfg.minRelVol}× the usual hour · BTC not down more than {-cfg.btcFloor}% · spread ≤ {cfg.maxSpread}%. Winners only.
+        Dimmed rows show which rule they miss. A filter, <b>not a guarantee</b>: always use a stop-loss.
+        <div className="sub" style={{ marginTop: 4 }}>
+          Live data: BTC {market.btc == null ? '✗ warming up' : '✓'} · relative volume {market.relVolKnown ? `✓ ${market.relVolKnown} coins` : '✗ (rule skipped)'} · spread {market.spreadKnown ? `✓ ${market.spreadKnown} coins` : '✗ (rule skipped)'}
+        </div>
       </div>
 
       {cfg.learn?.enabled && (
@@ -258,9 +265,12 @@ export default function App() {
             <div className={cls(top[0].change)}>{pct(top[0].change)} in {cfg.windowMin}m · {strength(top[0])}</div>
           </div>
           <div className="card s4">
-            <h2>Market (1h)</h2>
-            <div className={`stat ${cls(market.avg)}`}>{pct(market.avg)}</div>
-            <div className="sub">{market.up} of {market.count} pairs up</div>
+            <h2>BTC direction ({cfg.windowMin}m)</h2>
+            <div className={`stat ${cls(market.btc)}`}>{pct(market.btc)}</div>
+            <div className="sub">
+              {market.btc != null && market.btc < cfg.btcFloor ? <b className="down">Market falling: signals paused · </b> : null}
+              all coins avg {pct(market.avg)} · {market.up} of {market.count} up
+            </div>
           </div>
 
           <div className="card s8">
@@ -309,7 +319,7 @@ export default function App() {
                 <tbody>
                   {board.map((r) => (
                     <tr key={r.symbol} className={`${r.qualified ? '' : 'dim'} ${r.symbol === sel.symbol ? 'sel' : ''}`} onClick={() => setSelected(r.symbol)}>
-                      <td>{name(r.symbol)}</td>
+                      <td title={r.why?.join(' · ')}>{name(r.symbol)}{!r.qualified && r.why?.[0] && <div className="why">{r.why[0]}</div>}</td>
                       <td><span className={`tag ${strength(r)}`}>{strength(r)}</span></td>
                       {columns.map(([h, f]) => <td key={h}>{f(r, maxScore)}</td>)}
                       <td><Spark data={r.spark} up={r.change >= 0} /></td>

@@ -9,9 +9,9 @@
 // --cost  round-trip fee+slippage in % (Binance fee 0.1%/side + slippage ~ 0.3)
 // Same-candle target+stop hit counts as a STOP (conservative). 24h hold: --horizon 24 --target 0 --stop 0
 // --synthetic  random-walk data (no network): a sanity check, a rule should show NO edge there
-import { computeRow, strategies } from '../src/metrics.js';
+import { strategies } from '../src/metrics.js';
 import { profiles } from '../src/config.js';
-import { DAY, FIVE, loadData, makeExit } from './data.js';
+import { DAY, FIVE, btcAt, loadData, makeExit, rowAt } from './data.js';
 
 const arg = (k, d) => (process.argv.includes('--' + k) ? +process.argv[process.argv.indexOf('--' + k) + 1] : d);
 const DAYS = arg('days', 60), TOP = arg('top', 60), HORIZON = arg('horizon', 1), TARGET = arg('target', 1.5), STOP = arg('stop', 1), STEP_H = arg('step', HORIZON), TOPN = arg('topn', 3), COST = arg('cost', 0.3);
@@ -37,16 +37,14 @@ const baseline = [];
 let signals = 0, decisions = 0;
 
 for (let i = DAY; i + H < ref.length; i += STEP_H * 12) {
-  const T = ref[i][0], now = ref[i][4], cands = [], universe = [];
+  const T = ref[i][0], cands = [], universe = [], btc = btcAt(data, idxOf, T, p);
   for (const s of syms) {
     const k = data[s], j = idxOf[s].get(T);
     if (j == null || j < DAY || j + H >= k.length || k[j + H][4] - k[j][4] !== H * FIVE) continue;
     const ret = (k[j + H][3] / k[j][3] - 1) * 100; // hold to the end (baseline)
     universe.push(ret);
-    const q = k.slice(j - DAY + 1, j + 1).reduce((a, c) => a + c[5], 0);
-    if (q < p.minVolume) continue;
-    const history = k.slice(j - 13, j + 1).map((c) => ({ t: c[4], p: c[3] }));
-    const row = computeRow(s, { history, q, o: k[j - DAY][3], h: 0, l: 0 }, now, p);
+    const row = rowAt(s, k, j, p, btc);
+    if (!row) continue;
     if (row.change > 0 && row.spanMs >= p.windowMs * 0.9 && strategies.spot.qualify(row, p)) cands.push({ ...exit(k, j), ret, score: strategies.spot.score(row) });
   }
   if (!universe.length) continue;

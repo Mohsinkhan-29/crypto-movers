@@ -1,3 +1,6 @@
+JavaScript
+Mock
+ · JS
 // Dev-only fake market (MOCK=1) so the UI works without Binance.
 export function startMock(m) {
   const { p } = m;
@@ -13,7 +16,7 @@ export function startMock(m) {
   const open = Object.fromEntries(sym.map((x) => [x.s, x.px]));
   const noise = p.name === 'spot' ? 0.0006 : 0.0012;
   const step = (x, dtMin) => (x.px *= 1 + x.drift * dtMin + (Math.random() - 0.5) * noise * Math.sqrt(dtMin));
-
+ 
   // backfill history at 1m resolution, ending now
   const now = Date.now();
   const n = Math.ceil(p.historyMs / 60_000);
@@ -25,10 +28,11 @@ export function startMock(m) {
     }
   for (const x of sym) {
     const b = m.book(x.s);
-    Object.assign(b, { q: x.q, o: open[x.s], h: x.px * 1.05, l: x.px * 0.9 });
+    Object.assign(b, { q: x.q, o: open[x.s], h: x.px * 1.05, l: x.px * 0.9, v1h: (x.q / 24) * (0.7 + Math.random() * 1.8), spread: 0.01 + Math.random() * 0.12 });
     m.prepend(b, pts[x.s]);
   }
-
+ 
   m.setConnected(true);
   setInterval(() => m.onTicks(sym.map((x) => (step(x, 1 / 60), { s: x.s, c: x.px, o: open[x.s], h: x.px * 1.05, l: x.px * 0.9, q: x.q }))), 1000);
 }
+ 

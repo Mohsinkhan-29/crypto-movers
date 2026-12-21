@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { profiles } from '../src/config.js';
+import { computeRow, windowChange } from '../src/metrics.js';
 
 const p = profiles.spot;
 const CACHE = fileURLToPath(new URL('./cache/', import.meta.url));
@@ -47,15 +48,16 @@ async function loadReal(days, top) {
 function loadSynthetic(days, edge) {
   const data = {}, t0 = Math.floor(Date.now() / FIVE) * FIVE - days * DAY * FIVE;
   for (let i = 0; i < 30; i++) {
-    let px = 10 + Math.random() * 100, drift = 0;
+    let px = 10 + Math.random() * 100, drift = 0, lv = 0;
     const k = [];
     for (let j = 0; j < days * DAY; j++) {
       drift = edge ? 0.995 * drift + (Math.random() - 0.5) * 0.0003 : 0;
       const open = px;
       px *= 1 + drift + (Math.random() - 0.5) * 0.014;
-      k.push([t0 + j * FIVE, Math.max(open, px) * 1.001, Math.min(open, px) * 0.999, px, t0 + (j + 1) * FIVE - 1, 25_000]);
+      lv = 0.97 * lv + (Math.random() - 0.5) * 0.3; // slowly varying volume so relative volume is not constant
+      k.push([t0 + j * FIVE, Math.max(open, px) * 1.001, Math.min(open, px) * 0.999, px, t0 + (j + 1) * FIVE - 1, 25_000 * Math.exp(lv)]);
     }
-    data[`S${i}USDT`] = k;
+    data[i === 0 ? 'BTCUSDT' : `S${i}USDT`] = k;
   }
   return data;
 }
@@ -71,3 +73,23 @@ export const makeExit = ({ H, TARGET, STOP }) => (k, j) => {
   }
   return { out: (k[j + H][3] / entry - 1) * 100, how: 'timeout' };
 };
+
+// BTC's change over the window ending at candle open-time T (null if BTC is not in the data).
+export function btcAt(data, idxOf, T, p) {
+  const k = data.BTCUSDT, j = idxOf.BTCUSDT?.get(T);
+  if (!k || j == null || j < 13) return null;
+  const history = k.slice(j - 13, j + 1).map((c) => ({ t: c[4], p: c[3] }));
+  const w = windowChange(history, k[j][4], p.windowMs);
+  return w.spanMs >= p.windowMs * 0.9 ? w.change : null;
+}
+
+// The same row the live server builds, from candles (null if the coin is too illiquid).
+// Spread is live-only (Binance has no spread history), so spreadPct stays null here.
+export function rowAt(symbol, k, j, p, btc) {
+  let q = 0, v1h = 0;
+  for (let m = j - DAY + 1; m <= j; m++) q += k[m][5];
+  if (q < p.minVolume) return null;
+  for (let m = j - 11; m <= j; m++) v1h += k[m][5];
+  const history = k.slice(j - 13, j + 1).map((c) => ({ t: c[4], p: c[3] }));
+  return computeRow(symbol, { history, q, o: k[j - DAY][3], h: 0, l: 0, v1h }, k[j][4], p, { btc });
+}

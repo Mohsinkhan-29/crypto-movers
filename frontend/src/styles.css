@@ -39,3 +39,6 @@ tr.dim td { opacity:.55; }
 .inputs { display:flex; gap:8px; margin-bottom:10px; }
 .inputs label { flex:1; font-size:11px; color:var(--mute); }
 .inputs input { width:100%; margin-top:2px; background:var(--bg); border:1px solid var(--line); border-radius:6px; color:var(--text); padding:5px 6px; font:inherit; }
+td:first-child, th:first-child { position:sticky; left:0; background:var(--card); z-index:1; }
+tr.sel td:first-child { background:var(--accent-bg); }
+.why { font-size:10px; color:var(--mute); font-weight:400; max-width:140px; overflow:hidden; text-overflow:ellipsis; }

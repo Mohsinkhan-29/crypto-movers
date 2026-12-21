@@ -1,8 +1,9 @@
+
 import assert from 'node:assert/strict';
-import { consistency, pullback, sampleSeries, strategies, windowChange } from './metrics.js';
+import { baseRule, btcChange, consistency, failed, pullback, rsi, sampleSeries, strategies, windowChange } from './metrics.js';
 import { predict } from './model.js';
 import { profiles } from './config.js';
-
+ 
 const h = [
   { t: 0, p: 100 },
   { t: 60_000, p: 102 },
@@ -14,7 +15,7 @@ assert.deepEqual(sampleSeries(h, 0, 120_000, 3), [0, 2, 5]);
 assert.deepEqual(sampleSeries(h, 0, 120_000, 3, true), [100, 102, 105]);
 assert.equal(consistency(h, 120_000, 120_000, 2), 1);
 assert.equal(pullback([...h, { t: 130_000, p: 100 }], 130_000, 130_000), ((105 - 100) / 105) * 100);
-
+ 
 const s = profiles.spot;
 const good = { change: 3, c15: 1, c5: 0.2, consistency: 0.7, pullback: 0.5 };
 assert.ok(strategies.spot.qualify(good, s));
@@ -22,7 +23,24 @@ assert.ok(!strategies.spot.qualify({ ...good, c5: -0.3 }, s)); // fading now
 assert.ok(!strategies.spot.qualify({ ...good, pullback: 2 }, s)); // gave back too much
 assert.ok(!strategies.spot.qualify({ ...good, consistency: 0.3 }, s)); // one spike
 console.log('ok');
-
-const m0 = { bias: 0, weights: new Array(7).fill(0), mean: new Array(7).fill(0), std: new Array(7).fill(1) };
+ 
+const m0 = { bias: 0, weights: new Array(10).fill(0), mean: new Array(10).fill(0), std: new Array(10).fill(1) };
 assert.equal(predict({ change: 1, consistency: 1, pullback: 0, volume24h: 1e6 }, m0), 0.5);
 console.log('model ok');
+ 
+// new filters
+const up = Array.from({ length: 13 }, (_, i) => ({ t: i * 300_000, p: 100 + i }));
+assert.equal(rsi(up, 12 * 300_000, 12 * 300_000, 12), 100);
+assert.equal(rsi(up.map((h) => ({ ...h, p: 200 - h.p })), 12 * 300_000, 12 * 300_000, 12), 0);
+assert.ok(Math.abs(btcChange(up, 12 * 300_000, 12 * 300_000) - 12) < 1e-9);
+assert.equal(btcChange([{ t: 0, p: 1 }], 1, 1), null);
+const sp = { ...s, maxRsi: 90, minRelVol: 1.2, btcFloor: -0.5, maxSpread: 0.1 };
+assert.ok(strategies.spot.qualify({ ...good, rsi: 70, relVol: 2, btc: 0.2, spreadPct: 0.03 }, sp));
+assert.ok(!strategies.spot.qualify({ ...good, rsi: 95 }, sp)); // overextended
+assert.ok(!strategies.spot.qualify({ ...good, relVol: 0.8 }, sp)); // ordinary volume
+assert.ok(!strategies.spot.qualify({ ...good, btc: -2 }, sp)); // market falling
+assert.ok(!strategies.spot.qualify({ ...good, spreadPct: 0.4 }, sp)); // expensive to trade
+assert.ok(strategies.spot.qualify({ ...good, rsi: null, relVol: null, btc: null, spreadPct: null }, sp)); // unknown data never blocks
+assert.deepEqual(failed({ ...good, rsi: 95, btc: -2 }, sp), ['RSI above 90', 'BTC down more than 0.5%']);
+console.log('filters ok');
+ 

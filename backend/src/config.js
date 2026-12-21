@@ -35,6 +35,11 @@ export const profiles = {
     minChange: num('SPOT_MIN_CHANGE', 1.5), // % gain over the window
     minConsistency: num('SPOT_MIN_CONSISTENCY', 0.55), // share of up-steps
     alertPct: num('SPOT_ALERT_PCT', 3),
+    // extra filters (set a value that never blocks to switch one off: RSI 101, rel. volume 0, BTC -100, spread 100)
+    maxRsi: num('SPOT_MAX_RSI', 90), // skip coins already overextended
+    minRelVol: num('SPOT_MIN_REL_VOL', 1.2), // last-hour volume vs the usual hour (24h average)
+    btcFloor: num('SPOT_BTC_FLOOR', -0.5), // skip signals while BTC is down more than this % over the window
+    maxSpread: num('SPOT_MAX_SPREAD', 0.1), // % bid/ask spread (live only: Binance has no spread history)
     // the trade being scored/learned: buy, sell at +target% or -stop%, or after horizon; cost = fees+slippage round trip
     target: num('TRADE_TARGET', 1.5),
     stop: num('TRADE_STOP', 1),
