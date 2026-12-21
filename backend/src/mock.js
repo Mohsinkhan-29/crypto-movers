@@ -1,6 +1,6 @@
 JavaScript
 Mock
- · JS
+import { profiles, shared } from './config.js';
 // Dev-only fake market (MOCK=1) so the UI works without Binance.
 export function startMock(m) {
   const { p } = m;

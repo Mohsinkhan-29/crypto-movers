@@ -1,6 +1,6 @@
 avaScript
 Model
- · JS
+import { profiles, shared } from './config.js';
 // Learned win-probability model (trained by backtest/train.js, saved in model.json, hot-reloaded after each retrain).
 import fs from 'node:fs';
  
