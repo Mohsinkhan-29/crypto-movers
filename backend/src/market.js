@@ -1,6 +1,4 @@
 
-Market
-import { profiles, shared } from './config.js';
 import { shared } from './config.js';
 import { learnStatus } from './learner.js';
 import { modelInfo } from './model.js';
