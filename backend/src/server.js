@@ -1,6 +1,6 @@
 JavaScript
 Server
- · JS
+import { profiles, shared } from './config.js';
 import http from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { profiles, shared } from './config.js';
