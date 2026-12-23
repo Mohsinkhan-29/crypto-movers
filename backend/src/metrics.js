@@ -46,6 +46,44 @@ export const strategies = {
 };
 // -------------------------------------------------------------------------
 
+const clamp = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
+
+// ---- Momentum exhaustion warning bands (on the 1h gain). WARNINGS ONLY, never a buy/sell rule. ----
+export const EXTENSION = [
+  [20, 4, 'Highly extended'],
+  [10, 3, 'Chasing risk'],
+  [5, 2, 'Needs stronger confirmation'],
+  [3, 1, 'Investigate'],
+];
+export function extension(change) {
+  for (const [min, level, label] of EXTENSION) if (change >= min) return { level, label };
+  return { level: 0, label: null };
+}
+
+// ---- Momentum Quality Score, 0-100. Initial weights to TEST (npm run train prints how each bucket did), not validated probabilities. ----
+export const QUALITY_WEIGHTS = { momentum: 20, trend15: 20, confirm5: 15, relVol: 15, pullback: 15, btc: 10, liquidity: 5 };
+// Rewards gains up to 5%; fades beyond that (10% -> 0.7, 20% -> 0.3) because big moves are often exhausted.
+export const momentumFactor = (c) => (c <= 0 ? 0 : c <= 5 ? c / 5 : c <= 10 ? 1 - (c - 5) * 0.06 : c <= 20 ? 0.7 - (c - 10) * 0.04 : Math.max(0.1, 0.3 - (c - 20) * 0.01));
+export function quality(r, p) {
+  const f = {
+    momentum: momentumFactor(r.change), // 60m momentum
+    trend15: clamp((r.c15 ?? 0) / 1), // 15m trend: +1% in 15m = full marks
+    confirm5: clamp((r.c5 ?? 0) / 0.3), // 5m confirmation: +0.3% in 5m = full marks
+    relVol: r.relVol == null ? 0.5 : clamp((r.relVol - 1) / 1.5), // 1x = 0, 2.5x = full; unknown = neutral
+    pullback: 0.5 * clamp(1 - r.pullback / Math.max(r.change * 0.5, 0.01)) + 0.5 * clamp((r.consistency - 0.5) / 0.4), // small pullback + steady steps
+    btc: r.btc == null ? 0.5 : clamp((r.btc - p.btcFloor) / (1 - p.btcFloor)), // floor = 0, +1% = full
+    liquidity: 0.5 * (r.spreadPct == null ? 0.5 : clamp(1 - r.spreadPct / p.maxSpread)) + 0.5 * clamp((Math.log10(r.volume24h + 1) - 6.3) / 1.7), // tight spread + deep 24h volume ($2M = 0, $100M = full)
+  };
+  let score = 0;
+  const parts = {};
+  for (const k of Object.keys(QUALITY_WEIGHTS)) {
+    const pts = QUALITY_WEIGHTS[k] * f[k];
+    parts[k] = +pts.toFixed(1);
+    score += pts;
+  }
+  return { score: +score.toFixed(1), label: score >= p.qStrong ? 'Strong candidate' : score >= p.qWatch ? 'Watch' : 'Ignore', parts };
+}
+
 export const WINDOWS = [1, 5, 15, 60]; // minutes, exposed as row.c1 / c5 / c15 / c60
 
 // % change from the price at (now - windowMs) to the latest. The start price is interpolated
@@ -143,6 +181,8 @@ export function computeRow(symbol, b, now, p, ctx = {}) {
     row['c' + m] = r.spanMs >= m * 60_000 * 0.9 ? r.change : null; // null until enough history
   }
   row.prob = model ? predict(row, model) : null; // after c5/c15 are set (they are model inputs)
+  row.ext = extension(change);
+  row.quality = quality(row, p);
   for (const [k, fn] of Object.entries(customMetrics)) row.x[k] = fn(h, row);
   return row;
 }

@@ -45,6 +45,10 @@ export const profiles = {
     stop: num('TRADE_STOP', 1),
     cost: num('TRADE_COST', 0.3),
     horizonMs: min(60),
+    qStrong: num('Q_STRONG', 80), // Momentum Quality Score labels: >= qStrong 'Strong candidate', >= qWatch 'Watch', else 'Ignore'
+    qWatch: num('Q_WATCH', 65),
+    trackMax: num('TRACK_MAX', 5), // how many new signals the live scorecard tracks at once
+    minTrades: 50, // completed trades before the scorecard may be trusted
     cooldownMs: min(60),
   },
 };

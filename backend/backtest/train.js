@@ -36,6 +36,8 @@ for (let i = DAYC; i + H < ref.length; i += STEP) {
     samples.push({
       i, x: featuresOf(row), y: how === 'target' ? 1 : 0, net: out - COST,
       rule: baseRule(row, p), // momentum + RSI + relative volume + BTC filters (spread is live-only)
+      qs: row.quality.score, // Momentum Quality Score
+      chg: row.change,
       mom: row.change >= p.minChange, // momentum alone, no extra filters
       fwd: (k[j + H][3] / k[j][3] - 1) * 100, // plain next-hour return, no stop/target
     });
@@ -96,6 +98,14 @@ if (best) show(`rule + model (p >= ${best.t})`, tEv.model);
 const avg = (rows) => (rows.length ? rows.reduce((a, s) => a + s.fwd, 0) / rows.length : 0);
 const fm = avg(test.filter((s) => s.mom)), fr = avg(test.filter((s) => s.rule));
 console.log(`\nContinuation check (TEST): coins up >= ${p.minChange}% in the last hour averaged ${f(fm)} over the NEXT hour (before costs) -> ${fm > 0 ? 'momentum continues' : 'they tend to reverse'}; with all filters ${f(fr)}.`);
+// Fixed (not fitted) weights and bands, so using ALL data is fair here.
+const row3 = (lab, rows) => console.log(`  ${lab.padEnd(22)} n=${String(rows.length).padEnd(6)} hit target ${Math.round(ev(rows).win * 100)}%   mean net ${rows.length ? f(ev(rows).net) : '-'}   next-hour move ${rows.length ? f(avg(rows)) : '-'}`);
+console.log('\nMomentum Quality Score buckets (all data):');
+row3(`Strong candidate >= ${p.qStrong}`, samples.filter((s) => s.qs >= p.qStrong));
+row3(`Watch ${p.qWatch}-${p.qStrong - 1}`, samples.filter((s) => s.qs >= p.qWatch && s.qs < p.qStrong));
+row3(`Ignore < ${p.qWatch}`, samples.filter((s) => s.qs < p.qWatch));
+console.log('Exhaustion bands, by 1h gain (all data):');
+for (const [lab, a, b] of [['up 3-5%', 3, 5], ['up 5-10%', 5, 10], ['up 10-20%', 10, 20], ['up > 20%', 20, 1e9]]) row3(lab, samples.filter((s) => s.chg >= a && s.chg < b));
 console.log('\nWhat it learned (standardized weights, + = raises win chance):');
 FEATURES.forEach((n, i) => console.log(`  ${n.padEnd(12)} ${w[i] >= 0 ? '+' : ''}${w[i].toFixed(3)}`));
 

@@ -1,11 +1,10 @@
-
 import { shared } from './config.js';
 import { learnStatus } from './learner.js';
 import { modelInfo } from './model.js';
 import { btcChange, computeRow, customMetrics, sampleSeries, strategies } from './metrics.js';
- 
+
 const isPair = (s) => /^[A-Z0-9]+USDT$/.test(s); // USDT pairs only, no dated futures (BTCUSDT_2412..)
- 
+
 // One market = one Binance feed (spot or futures) with its own history, rules and alerts.
 export function createMarket(p) {
   const books = new Map(); // symbol -> { history:[{t,p}], q, o, h, l }
@@ -15,19 +14,19 @@ export function createMarket(p) {
   const lastSignal = new Map();
   const resolved = []; // newest first, the live scorecard
   let connected = false;
- 
+
   const book = (s) => {
     let b = books.get(s);
     if (!b) books.set(s, (b = { history: [], q: 0, o: 0, h: 0, l: 0, v1h: null, spread: null }));
     return b;
   };
- 
+
   // History from REST goes BEFORE whatever live ticks already arrived.
   const prepend = (b, pts) => {
     const first = b.history[0]?.t ?? Infinity;
     b.history = pts.filter((x) => x.t < first).concat(b.history);
   };
- 
+
   function onTicks(arr) {
     const now = Date.now();
     for (const x of arr) {
@@ -43,7 +42,7 @@ export function createMarket(p) {
       while (b.history[0].t < now - p.historyMs) b.history.shift();
     }
   }
- 
+
   // Backfill ~1h (spot) / ~15m (futures) of 1m candles so the dashboard works right after a (re)start.
   async function seed() {
     try {
@@ -75,13 +74,13 @@ export function createMarket(p) {
       console.error(p.name, 'seed failed (will warm up live):', e.message);
     }
   }
- 
+
   const getJson = async (url) => {
     const r = await fetch(url);
     if (!r.ok) throw new Error(`${r.status} ${url.slice(0, 80)}`);
     return r.json();
   };
- 
+
   // Last-hour quote volume per coin (rolling 1h window) -> relative volume = vol1h / (24h volume / 24). Every 5 min.
   async function refreshVol() {
     try {
@@ -97,7 +96,7 @@ export function createMarket(p) {
       console.error(p.name, 'volume refresh failed:', e.message);
     }
   }
- 
+
   // Best bid/ask for every coin in one call -> spread %. Every 15 s.
   async function refreshSpread() {
     try {
@@ -110,7 +109,7 @@ export function createMarket(p) {
       console.error(p.name, 'spread refresh failed:', e.message);
     }
   }
- 
+
   let refreshing = false;
   function startRefreshers() {
     if (refreshing) return;
@@ -120,7 +119,7 @@ export function createMarket(p) {
     setInterval(refreshVol, 5 * 60_000);
     setInterval(refreshSpread, 15_000);
   }
- 
+
   function telegram(a) {
     if (!shared.telegramToken || !shared.telegramChat) return;
     const text = `${p.label} ${a.change > 0 ? '🚀' : '🔻'} ${a.symbol} +${a.change.toFixed(2)}% in ${p.windowMs / 60000}m @ ${a.price}`;
@@ -130,7 +129,7 @@ export function createMarket(p) {
       body: JSON.stringify({ chat_id: shared.telegramChat, text }),
     }).catch((e) => console.error('telegram:', e.message));
   }
- 
+
   function snapshot() {
     const now = Date.now();
     const strat = strategies[p.name];
@@ -147,15 +146,16 @@ export function createMarket(p) {
       r.why = r.qualified ? [] : strat.why(r, p); // why a watchlist coin is not a signal
       rows.push(r);
     }
- 
+
     // Winners only: qualified first, then best of the rest (shown dimmed as a watchlist).
     const winners = rows.filter((r) => r.change > 0).sort((a, b) => b.qualified - a.qualified || b.score - a.score);
     const board = winners.slice(0, 10);
-    for (const r of board) r.spark = sampleSeries(books.get(r.symbol).history, now - p.windowMs, now, 30, true);
+    const boardQ = [...winners].sort((a, b) => b.quality.score - a.quality.score).slice(0, 10); // same winners, ranked by Momentum Quality Score
+    for (const r of new Set([...board, ...boardQ])) r.spark = sampleSeries(books.get(r.symbol).history, now - p.windowMs, now, 30, true);
     const top = board.slice(0, 5);
     const series = {};
     for (const r of top) series[r.symbol] = sampleSeries(books.get(r.symbol).history, now - p.windowMs, now, 40);
- 
+
     for (const r of winners) {
       if (!r.qualified || r.change < p.alertPct || now - (lastAlert.get(r.symbol) ?? 0) < p.cooldownMs) continue;
       lastAlert.set(r.symbol, now);
@@ -164,10 +164,10 @@ export function createMarket(p) {
       alerts.length = Math.min(alerts.length, shared.maxAlerts);
       telegram(a);
     }
- 
+
     // Live scorecard: track the best new signals exactly like the backtest trade, and score them for real.
-    for (const r of winners.filter((r) => r.qualified && !pending.has(r.symbol) && now - (lastSignal.get(r.symbol) ?? 0) >= p.horizonMs).slice(0, 3)) {
-      pending.set(r.symbol, { symbol: r.symbol, t: now, entry: r.price, prob: r.prob });
+    for (const r of winners.filter((r) => r.qualified && !pending.has(r.symbol) && now - (lastSignal.get(r.symbol) ?? 0) >= p.horizonMs).slice(0, p.trackMax)) {
+      pending.set(r.symbol, { symbol: r.symbol, t: now, entry: r.price, prob: r.prob, q: r.quality.score, chg: r.change });
       lastSignal.set(r.symbol, now);
     }
     for (const [sym, sg] of pending) {
@@ -181,7 +181,16 @@ export function createMarket(p) {
       resolved.length = Math.min(resolved.length, 200);
     }
     const pct = (k) => (resolved.length ? resolved.filter((x) => x.how === k).length / resolved.length : 0);
+    const bucket = (lo, hi) => {
+      const xs = resolved.filter((x) => x.q >= lo && x.q < hi);
+      return { n: xs.length, net: xs.length ? xs.reduce((a, x) => a + x.net, 0) / xs.length : 0 };
+    };
+    const mean = resolved.length ? resolved.reduce((a, x) => a + x.net, 0) / resolved.length : 0;
+    const sd = resolved.length > 1 ? Math.sqrt(resolved.reduce((a, x) => a + (x.net - mean) ** 2, 0) / (resolved.length - 1)) : 0;
     const scorecard = {
+      minTrades: p.minTrades,
+      se: resolved.length > 1 ? sd / Math.sqrt(resolved.length) : null, // standard error of the average net return
+      byQuality: { strong: bucket(p.qStrong, 101), watch: bucket(p.qWatch, p.qStrong), ignore: bucket(-1, p.qWatch) },
       n: resolved.length,
       pending: pending.size,
       target: pct('target'),
@@ -190,7 +199,7 @@ export function createMarket(p) {
       net: resolved.length ? resolved.reduce((a, x) => a + x.net, 0) / resolved.length : 0,
       recent: resolved.slice(0, 6),
     };
- 
+
     const up = rows.filter((r) => r.change > 0).length;
     return {
       type: 'snapshot',
@@ -209,6 +218,8 @@ export function createMarket(p) {
         minRelVol: p.minRelVol,
         btcFloor: p.btcFloor,
         maxSpread: p.maxSpread,
+        qStrong: p.qStrong,
+        qWatch: p.qWatch,
         customKeys: Object.keys(customMetrics),
         model: modelInfo,
         learn: learnStatus,
@@ -225,12 +236,12 @@ export function createMarket(p) {
       },
       top,
       board,
+      boardQ,
       series,
       alerts,
       scorecard,
     };
   }
- 
+
   return { p, onTicks, seed, startRefreshers, snapshot, setConnected: (v) => (connected = v), book, prepend };
 }
- 

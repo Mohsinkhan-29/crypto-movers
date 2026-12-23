@@ -18,7 +18,9 @@ const price = (p) => (p >= 1000 ? p.toLocaleString(undefined, { maximumFractionD
 // Table columns (spot only). c = server config (thresholds used to colour the filter columns).
 const cols = (c) => [
   ['Price', (r) => `$${price(r.price)}`],
+  ['Quality', (r) => <span className={`qchip ${qcls(r.quality.label)}`} title={`${r.quality.label}: ` + PARTS.map(([k, n]) => `${n} ${r.quality.parts[k]}`).join(' · ')}>{Math.round(r.quality.score)}</span>],
   [`${c.windowMin}m`, (r) => <span className={cls(r.change)}>{pct(r.change)}</span>],
+  ['Ext', (r) => (r.ext.level ? <span className={`ext e${r.ext.level}`} title={r.ext.label}>{EXT[r.ext.level]}</span> : '–')],
   ['15m', (r) => <span className={cls(r.c15)}>{pct(r.c15)}</span>],
   ['5m', (r) => <span className={cls(r.c5)}>{pct(r.c5)}</span>],
   ['RSI', (r) => (r.rsi == null ? '–' : <span className={r.rsi > c.maxRsi ? 'down' : ''}>{r.rsi.toFixed(0)}</span>)],
@@ -31,6 +33,9 @@ const cols = (c) => [
   ['Win prob', (r) => (r.prob == null ? '–' : `${Math.round(r.prob * 100)}%`)],
   ['Score', (r, max) => (<>{r.score.toFixed(2)}<span className="bar" style={{ width: Math.max(2, (r.score / max) * 40) }} /></>)],
 ];
+const EXT = ['', 'Investigate', 'Confirm', 'Chasing', 'Extended']; // exhaustion warning bands (warnings only)
+const qcls = (l) => (l === 'Strong candidate' ? 'qs' : l === 'Watch' ? 'qw' : 'qi');
+const PARTS = [['momentum', '60m momentum', 20], ['trend15', '15m trend', 20], ['confirm5', '5m confirmation', 15], ['relVol', 'Relative volume', 15], ['pullback', 'Pullback quality', 15], ['btc', 'BTC condition', 10], ['liquidity', 'Spread / liquidity', 5]];
 const strength = (r) => (!r.qualified ? 'Watch' : r.consistency >= 0.8 && r.pullback <= 0.3 && r.c5 > 0 ? 'Strong' : 'Good');
 
 function useFeed() {
@@ -112,30 +117,66 @@ function Plan({ r, trade }) {
 
 const ago = (t) => (t ? `${Math.max(1, Math.round((Date.now() - t) / 60000))}m ago` : 'not yet');
 
+function Quality({ r, cfg }) {
+  const q = r.quality;
+  return (
+    <div className="card">
+      <h2>{name(r.symbol)} · momentum quality</h2>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+        <span className={`qchip big ${qcls(q.label)}`}>{Math.round(q.score)}</span>
+        <b>{q.label}</b>
+        <span className="sub">of 100</span>
+      </div>
+      {r.ext.level >= 2 && (
+        <div className="warn">
+          ⚠ Already up {r.change.toFixed(1)}% in {cfg.windowMin}m — <b>{r.ext.label.toLowerCase()}</b>. {r.ext.level >= 3 ? 'Chasing a coin this extended often means buying near the top.' : 'Want stronger confirmation before entering.'}
+        </div>
+      )}
+      <div style={{ marginTop: 8 }}>
+        {PARTS.map(([k, label, max]) => (
+          <div className="part" key={k}>
+            <span>{label}</span>
+            <span className="track"><i style={{ width: `${(q.parts[k] / max) * 100}%` }} /></span>
+            <span className="sub">{q.parts[k]}/{max}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function Scorecard({ sc, cfg }) {
   const f = (n) => `${n >= 0 ? '+' : ''}${n.toFixed(2)}%`;
+  const enough = sc.n >= sc.minTrades;
   return (
     <div className="card">
       <h2>Live scorecard · real signals from this server</h2>
-      {sc.n === 0 ? (
-        <div className="sub">Tracking {sc.pending} signal{sc.pending === 1 ? '' : 's'}; results appear within {cfg.trade.horizonMin ?? 60} min. Each signal is scored like the trade plan: target +{cfg.trade.target}%, stop −{cfg.trade.stop}%, else sell after 1h.</div>
-      ) : (
+      <div className="sub">Completed trades: <b>{sc.n}</b> of {sc.minTrades} needed · {sc.pending} in progress</div>
+      <div className="track" style={{ margin: '6px 0 10px' }}><i style={{ width: `${Math.min(100, (sc.n / sc.minTrades) * 100)}%` }} /></div>
+      {!enough && <div className="warn">Too few trades to judge the strategy. Results below are noise until {sc.minTrades} trades are completed.</div>}
+      {sc.n > 0 && (
         <>
           <div className="kv" style={{ gridTemplateColumns: 'repeat(4,1fr)' }}>
-            <div><span>Signals</span><b>{sc.n}</b></div>
+            <div><span>Trades</span><b>{sc.n}</b></div>
             <div><span>Target</span><b className="up">{Math.round(sc.target * 100)}%</b></div>
             <div><span>Stop</span><b className="down">{Math.round(sc.stop * 100)}%</b></div>
             <div><span>Avg net</span><b className={cls(sc.net)}>{f(sc.net)}</b></div>
           </div>
+          {sc.se != null && <div className="sub">Avg net {f(sc.net)} ± {(2 * sc.se).toFixed(2)}% (≈95% range){enough && sc.net - 2 * sc.se > 0 ? ' — above zero' : ' — includes zero or below: no proven edge'}</div>}
+          <div className="sub" style={{ marginTop: 6 }}>
+            By quality: Strong {sc.byQuality.strong.n} trades ({sc.byQuality.strong.n ? f(sc.byQuality.strong.net) : '–'}) · Watch {sc.byQuality.watch.n} ({sc.byQuality.watch.n ? f(sc.byQuality.watch.net) : '–'}) · Ignore {sc.byQuality.ignore.n} ({sc.byQuality.ignore.n ? f(sc.byQuality.ignore.net) : '–'})
+          </div>
           {sc.recent.map((r) => (
             <div className="alert" key={r.symbol + r.tEnd}>
-              <span>{name(r.symbol)} <span className="sub">{r.how}</span></span>
+              <span>{name(r.symbol)} <span className="sub">{r.how}{r.q != null ? ` · quality ${Math.round(r.q)}` : ''}</span></span>
               <span className={cls(r.net)}>{f(r.net)}</span>
             </div>
           ))}
         </>
       )}
-      <div className="sub" style={{ marginTop: 8 }}>Resets if the server restarts. Avg net is after {cfg.trade.cost}% costs.</div>
+      <div className="sub" style={{ marginTop: 8 }}>
+        Each signal is scored like the trade plan (target +{cfg.trade.target}%, stop −{cfg.trade.stop}%, else sell after 1h), net of {cfg.trade.cost}% fees and slippage. Resets if the server restarts. Signals taken at the same time are correlated, so treat even 50 trades as weak evidence.
+      </div>
     </div>
   );
 }
@@ -181,6 +222,7 @@ function Detail({ r, cfg }) {
 
 export default function App() {
   const [selected, setSelected] = useState(null);
+  const [sortBy, setSortBy] = useState('signal'); // 'signal' (existing order) or 'quality'
   const { snap, live } = useFeed();
 
   useEffect(() => {
@@ -208,7 +250,8 @@ export default function App() {
       </div>
     );
 
-  const { market, top, board, series, alerts, config: cfg } = snap;
+  const { market, top, board, boardQ, series, alerts, config: cfg } = snap;
+  const list = sortBy === 'quality' ? boardQ : board;
   const syms = Object.keys(series);
   const lineData = (series[syms[0]] || []).map((_, i) => {
     const secs = Math.round(((39 - i) / 39) * cfg.windowMin * 60);
@@ -216,8 +259,8 @@ export default function App() {
     for (const s of syms) row[s] = series[s][i];
     return row;
   });
-  const sel = board.find((r) => r.symbol === selected) ?? board[0];
-  const maxScore = Math.max(...board.map((r) => r.score), 0.01);
+  const sel = [...list, ...board].find((r) => r.symbol === selected) ?? list[0];
+  const maxScore = Math.max(...list.map((r) => r.score), 0.01);
   const columns = [...cols(cfg), ...cfg.customKeys.map((k) => [k, (r) => r.x[k].toFixed(2)])];
 
   return (
@@ -262,7 +305,7 @@ export default function App() {
           <div className="card s4">
             <h2>Best pick</h2>
             <div className="stat">{name(top[0].symbol)} <span className="sub">${price(top[0].price)}</span></div>
-            <div className={cls(top[0].change)}>{pct(top[0].change)} in {cfg.windowMin}m · {strength(top[0])}</div>
+            <div className={cls(top[0].change)}>{pct(top[0].change)} in {cfg.windowMin}m · {strength(top[0])} · quality {Math.round(top[0].quality.score)}</div>
           </div>
           <div className="card s4">
             <h2>BTC direction ({cfg.windowMin}m)</h2>
@@ -305,7 +348,14 @@ export default function App() {
           </div>
 
           <div className="card s8">
-            <h2>Signals · winners only (click a coin)</h2>
+            <h2 style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>Signals · winners only (click a coin)</span>
+              <span className="sortbtn">
+                Sort:{' '}
+                <button className={sortBy === 'signal' ? 'on' : ''} onClick={() => setSortBy('signal')}>Signal</button>
+                <button className={sortBy === 'quality' ? 'on' : ''} onClick={() => setSortBy('quality')}>Quality score</button>
+              </span>
+            </h2>
             <div className="scroll">
               <table>
                 <thead>
@@ -317,7 +367,7 @@ export default function App() {
                   </tr>
                 </thead>
                 <tbody>
-                  {board.map((r) => (
+                  {list.map((r) => (
                     <tr key={r.symbol} className={`${r.qualified ? '' : 'dim'} ${r.symbol === sel.symbol ? 'sel' : ''}`} onClick={() => setSelected(r.symbol)}>
                       <td title={r.why?.join(' · ')}>{name(r.symbol)}{!r.qualified && r.why?.[0] && <div className="why">{r.why[0]}</div>}</td>
                       <td><span className={`tag ${strength(r)}`}>{strength(r)}</span></td>
@@ -328,9 +378,15 @@ export default function App() {
                 </tbody>
               </table>
             </div>
+            <div className="sub" style={{ marginTop: 8 }}>
+              <b>Quality</b> (0–100) = 60m momentum 20 · 15m trend 20 · 5m confirmation 15 · relative volume 15 · pullback 15 · BTC 10 · spread/liquidity 5.
+              {cfg.qStrong}+ Strong candidate · {cfg.qWatch}–{cfg.qStrong - 1} Watch · below {cfg.qWatch} Ignore. Initial weights to test, not validated probabilities.
+              <b> Ext</b> warns when a coin already ran far in 1h (3–5% investigate · 5–10% confirm · 10–20% chasing · 20%+ extended): a warning, not a rule.
+            </div>
           </div>
 
           <div className="s4 col">
+            <Quality r={sel} cfg={cfg} />
             <Plan r={sel} trade={cfg.trade} />
             <Scorecard sc={snap.scorecard} cfg={cfg} />
             <Detail r={sel} cfg={cfg} />
