@@ -1,4 +1,5 @@
 import { shared } from './config.js';
+import { load, save } from './store.js';
 import { learnStatus } from './learner.js';
 import { modelInfo } from './model.js';
 import { btcChange, computeRow, customMetrics, sampleSeries, strategies } from './metrics.js';
@@ -14,6 +15,17 @@ export function createMarket(p) {
   const lastSignal = new Map();
   const resolved = []; // newest first, the live scorecard
   let connected = false;
+
+  // Scorecard survives restarts: reload on boot, save whenever a signal opens or closes.
+  const KEY = `scorecard:${p.name}`;
+  const persist = () => save(KEY, { resolved, pending: [...pending.values()] });
+  const restore = async () => {
+    const d = await load(KEY);
+    if (!d) return;
+    resolved.push(...(d.resolved ?? []));
+    for (const sg of d.pending ?? []) (pending.set(sg.symbol, sg), lastSignal.set(sg.symbol, sg.t));
+    console.log(p.name, `scorecard restored: ${resolved.length} done, ${pending.size} open`);
+  };
 
   const book = (s) => {
     let b = books.get(s);
@@ -169,6 +181,7 @@ export function createMarket(p) {
     for (const r of winners.filter((r) => r.qualified && !pending.has(r.symbol) && now - (lastSignal.get(r.symbol) ?? 0) >= p.horizonMs).slice(0, p.trackMax)) {
       pending.set(r.symbol, { symbol: r.symbol, t: now, entry: r.price, prob: r.prob, q: r.quality.score, chg: r.change });
       lastSignal.set(r.symbol, now);
+      persist();
     }
     for (const [sym, sg] of pending) {
       const h = books.get(sym)?.history;
@@ -179,6 +192,7 @@ export function createMarket(p) {
       pending.delete(sym);
       resolved.unshift({ ...sg, how, out, net: out - p.cost, tEnd: now });
       resolved.length = Math.min(resolved.length, 200);
+      persist();
     }
     const pct = (k) => (resolved.length ? resolved.filter((x) => x.how === k).length / resolved.length : 0);
     const bucket = (lo, hi) => {
@@ -243,5 +257,5 @@ export function createMarket(p) {
     };
   }
 
-  return { p, onTicks, seed, startRefreshers, snapshot, setConnected: (v) => (connected = v), book, prepend };
+  return { p, onTicks, seed, startRefreshers, snapshot, restore, setConnected: (v) => (connected = v), book, prepend };
 }
