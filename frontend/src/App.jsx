@@ -6,8 +6,8 @@ import {
 // Set VITE_WS_URL in Vercel, or edit the second URL to your Render service (wss://<name>.onrender.com).
 const WS_URL = import.meta.env.VITE_WS_URL || (location.hostname === 'localhost' ? 'ws://localhost:8080' : 'wss://crypto-movers-api.onrender.com');
 const LINES = ['#4e9bff', '#ffb000', '#c77dff', '#2fd4c0', '#ff7a90']; // fixed order = top-5 slot
-const GRID = '#2a3340';
-const AXIS = { fill: '#8696b0', fontSize: 11 };
+const GRID = 'var(--line)';
+const AXIS = { fill: 'var(--mute)', fontSize: 12 };
 
 const name = (s) => s.replace(/USDT$/, '');
 const pct = (n) => (n == null ? '–' : `${n >= 0.005 ? '▲ +' : n <= -0.005 ? '▼ ' : ''}${Math.abs(n) < 0.005 ? '0.00' : n.toFixed(2)}%`);
@@ -78,7 +78,7 @@ function Spark({ data, up }) {
   const pts = data.map((v, i) => `${(i / (data.length - 1)) * w},${h - 2 - ((v - lo) / (hi - lo || 1)) * (h - 4)}`).join(' ');
   return (
     <svg width={w} height={h} style={{ verticalAlign: 'middle' }}>
-      <polyline points={pts} fill="none" stroke={up ? '#2fbf8a' : '#ef6a6a'} strokeWidth="1.5" />
+      <polyline points={pts} fill="none" stroke={up ? 'var(--up)' : 'var(--down)'} strokeWidth="1.5" />
     </svg>
   );
 }
@@ -220,25 +220,71 @@ function Detail({ r, cfg }) {
   );
 }
 
+function useMedia(q) {
+  const [m, setM] = useState(() => matchMedia(q).matches);
+  useEffect(() => {
+    const mq = matchMedia(q), f = () => setM(mq.matches);
+    mq.addEventListener('change', f);
+    return () => mq.removeEventListener('change', f);
+  }, [q]);
+  return m;
+}
+
+// One coin as a tap-friendly card (used instead of the table on phones).
+function CoinCard({ r, sel, onSelect, columns, maxScore }) {
+  const stat = (h) => {
+    const c = columns.find(([x]) => x === h);
+    return c ? <div key={h}><span>{h}</span><b>{c[1](r, maxScore)}</b></div> : null;
+  };
+  return (
+    <div className={`coin ${r.qualified ? '' : 'dim'} ${sel ? 'sel' : ''}`} onClick={onSelect} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && onSelect()}>
+      <div className="coin-top">
+        <b className="sym">{name(r.symbol)}</b>
+        <span className={`tag ${strength(r)}`}>{strength(r)}</span>
+        {r.ext.level > 0 && <span className={`ext e${r.ext.level}`}>{EXT[r.ext.level]}</span>}
+        <span className="price">${price(r.price)}</span>
+      </div>
+      <div className="coin-mid">
+        <span className={`chg ${cls(r.change)}`}>{pct(r.change)}</span>
+        <span className={`qchip ${qcls(r.quality.label)}`}>Q {Math.round(r.quality.score)}</span>
+        <Spark data={r.spark} up={r.change >= 0} />
+      </div>
+      <div className="coin-grid">{['15m', '5m', 'RSI', 'Rel vol', 'Spread', '24h'].map(stat)}</div>
+      {!r.qualified && r.why?.length > 0 && <div className="why">Not a signal yet: {r.why.join(' · ')}</div>}
+    </div>
+  );
+}
+
 export default function App() {
   const [selected, setSelected] = useState(null);
   const [sortBy, setSortBy] = useState('signal'); // 'signal' (existing order) or 'quality'
+  const [theme, setTheme] = useState(() => {
+    try { return localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); } catch { return 'dark'; }
+  });
+  const phone = useMedia('(max-width: 700px)');
   const { snap, live } = useFeed();
 
   useEffect(() => {
     document.documentElement.dataset.mode = 'spot';
     document.title = 'Spot Signals · Live';
   }, []);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem('theme', theme); } catch {}
+  }, [theme]);
 
   const header = (
     <header>
       <div>
         <h1>Crypto Signals · <b>Spot</b></h1>
-        <div className="sub">
+        <div className="sub hsub">
           Binance spot USDT pairs · next-hour momentum picks{snap && ` · 24h volume ≥ $${usd(snap.config.minVolume)}`}
         </div>
       </div>
-      <span className={`pill ${live && snap?.connected ? 'on' : 'off'}`}>{live && snap?.connected ? '● Live' : '○ Connecting'}</span>
+      <div className="hright">
+        <span className={`pill ${live && snap?.connected ? 'on' : 'off'}`}>{live && snap?.connected ? '● Live' : '○ Connecting'}</span>
+        <button className="themebtn" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Switch light or dark theme">{theme === 'dark' ? '☀' : '🌙'}</button>
+      </div>
     </header>
   );
 
@@ -262,79 +308,92 @@ export default function App() {
   const sel = [...list, ...board].find((r) => r.symbol === selected) ?? list[0];
   const maxScore = Math.max(...list.map((r) => r.score), 0.01);
   const columns = [...cols(cfg), ...cfg.customKeys.map((k) => [k, (r) => r.x[k].toFixed(2)])];
+  const chartH = phone ? 220 : 290;
+  const pick = (sym) => {
+    setSelected(sym);
+    if (phone) setTimeout(() => document.getElementById('picked')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+  };
+  const dataOk = market.btc != null && market.relVolKnown > 0 && market.spreadKnown > 0;
+  const paused = market.btc != null && market.btc < cfg.btcFloor;
 
   return (
     <div className="wrap">
       {header}
-      <div className="rule">
-        <b>Signal rules:</b> up ≥ {cfg.minChange}% in {cfg.windowMin}m · rising on 15m, not falling on 5m · ≥ {Math.round(cfg.minConsistency * 100)}% of steps up · pullback ≤ half the gain ·
-        RSI ≤ {cfg.maxRsi} · volume ≥ {cfg.minRelVol}× the usual hour · BTC not down more than {-cfg.btcFloor}% · spread ≤ {cfg.maxSpread}%. Winners only.
-        Dimmed rows show which rule they miss. A filter, <b>not a guarantee</b>: always use a stop-loss.
-        <div className="sub" style={{ marginTop: 4 }}>
-          Live data: BTC {market.btc == null ? '✗ warming up' : '✓'} · relative volume {market.relVolKnown ? `✓ ${market.relVolKnown} coins` : '✗ (rule skipped)'} · spread {market.spreadKnown ? `✓ ${market.spreadKnown} coins` : '✗ (rule skipped)'}
-        </div>
-      </div>
 
-      {cfg.learn?.enabled && (
+      <details className="info">
+        <summary>
+          How signals are picked · {dataOk ? '✓ all filters live' : '⚠ some filters waiting for data'}
+          {cfg.learn?.enabled && ` · learning: ${cfg.learn.running ? 'training now' : `last trained ${ago(cfg.learn.lastRun)}`}`}
+        </summary>
         <div className="rule">
-          <b>Auto-learning:</b> {cfg.learn.running ? 'training now…' : `last trained ${ago(cfg.learn.lastRun)}`}
-          {cfg.learn.lastVerdict && ` · ${cfg.learn.lastVerdict}`}
-          {cfg.learn.lastError && ` · last run failed (${cfg.learn.lastError})`} · retrains every few hours on fresh Binance data.
+          <b>Signal rules:</b> up ≥ {cfg.minChange}% in {cfg.windowMin}m · rising on 15m, not falling on 5m · ≥ {Math.round(cfg.minConsistency * 100)}% of steps up · pullback ≤ half the gain ·
+          RSI ≤ {cfg.maxRsi} · volume ≥ {cfg.minRelVol}× the usual hour · BTC not down more than {-cfg.btcFloor}% · spread ≤ {cfg.maxSpread}%. Winners only.
+          Dimmed coins show which rule they miss. A filter, <b>not a guarantee</b>: always use a stop-loss.
+          <div className="sub" style={{ marginTop: 4 }}>
+            Live data: BTC {market.btc == null ? '✗ warming up' : '✓'} · relative volume {market.relVolKnown ? `✓ ${market.relVolKnown} coins` : '✗ (rule skipped)'} · spread {market.spreadKnown ? `✓ ${market.spreadKnown} coins` : '✗ (rule skipped)'}
+          </div>
         </div>
-      )}
-
-      {cfg.model?.enabled && (
-        <div className="rule">
-          <b>Self-learned model active:</b> trained {new Date(cfg.model.trainedAt).toLocaleDateString()} on {cfg.model.samples} past signals. On data it never saw, picks with
-          p ≥ {Math.round(cfg.model.threshold * 100)}% hit their target {Math.round(cfg.model.test.win * 100)}% of the time (plain rule: {Math.round(cfg.model.test.ruleWin * 100)}%).
-          Past results, not a promise. Retrain regularly with <code>npm run train</code>.
-        </div>
-      )}
+        {cfg.learn?.enabled && (
+          <div className="rule">
+            <b>Auto-learning:</b> {cfg.learn.running ? 'training now…' : `last trained ${ago(cfg.learn.lastRun)}`}
+            {cfg.learn.lastVerdict && ` · ${cfg.learn.lastVerdict}`}
+            {cfg.learn.lastError && ` · last run failed (${cfg.learn.lastError})`} · retrains every few hours on fresh Binance data.
+          </div>
+        )}
+        {cfg.model?.enabled && (
+          <div className="rule">
+            <b>Self-learned model active:</b> trained {new Date(cfg.model.trainedAt).toLocaleDateString()} on {cfg.model.samples} past signals. On data it never saw, picks with
+            p ≥ {Math.round(cfg.model.threshold * 100)}% hit their target {Math.round(cfg.model.test.win * 100)}% of the time (plain rule: {Math.round(cfg.model.test.ruleWin * 100)}%).
+            Past results, not a promise.
+          </div>
+        )}
+      </details>
 
       {snap.warm < 0.97 && (
         <div className="card empty">Collecting history… {Math.round(snap.warm * 100)}% of the {cfg.windowMin}m window.</div>
       )}
+      {paused && <div className="warn"><b>Market falling:</b> BTC is down {pct(market.btc)} over {cfg.windowMin}m, so new signals are paused.</div>}
 
       {board.length > 0 && (
         <div className="grid">
-          <div className="card s4">
+          <div className="card tile o1">
             <h2>Signals now</h2>
             <div className="stat" style={{ color: market.qualified ? 'var(--accent)' : undefined }}>{market.qualified}</div>
-            <div className="sub">{market.qualified ? 'pass every rule' : 'none pass every rule — showing strongest winners (Watch)'} · {market.count} pairs scanned</div>
+            <div className="keep sub">{market.qualified ? 'pass all rules' : 'none yet'}</div>
+            <div className="sub">{market.qualified ? '' : 'showing the strongest winners as Watch · '}{market.count} pairs scanned</div>
           </div>
-          <div className="card s4">
+          <div className="card tile o1">
             <h2>Best pick</h2>
-            <div className="stat">{name(top[0].symbol)} <span className="sub">${price(top[0].price)}</span></div>
-            <div className={cls(top[0].change)}>{pct(top[0].change)} in {cfg.windowMin}m · {strength(top[0])} · quality {Math.round(top[0].quality.score)}</div>
+            <div className="stat">{name(top[0].symbol)}</div>
+            <div className={`keep ${cls(top[0].change)}`}>{pct(top[0].change)}</div>
+            <div className="sub">${price(top[0].price)} · {strength(top[0])} · quality {Math.round(top[0].quality.score)}</div>
           </div>
-          <div className="card s4">
-            <h2>BTC direction ({cfg.windowMin}m)</h2>
+          <div className="card tile o1">
+            <h2>BTC {cfg.windowMin}m</h2>
             <div className={`stat ${cls(market.btc)}`}>{pct(market.btc)}</div>
-            <div className="sub">
-              {market.btc != null && market.btc < cfg.btcFloor ? <b className="down">Market falling: signals paused · </b> : null}
-              all coins avg {pct(market.avg)} · {market.up} of {market.count} up
-            </div>
+            <div className="keep sub">{market.up}/{market.count} coins up</div>
+            <div className="sub">all coins avg {pct(market.avg)}</div>
           </div>
 
-          <div className="card s8">
+          <div className="card s8 o5">
             <h2>Top 5 picks · price path over {cfg.windowMin}m (% from start)</h2>
-            <ResponsiveContainer width="100%" height={290}>
+            <ResponsiveContainer width="100%" height={chartH}>
               <LineChart data={lineData}>
                 <CartesianGrid stroke={GRID} vertical={false} />
-                <XAxis dataKey="label" tick={AXIS} interval={7} stroke={GRID} />
-                <YAxis tick={AXIS} unit="%" stroke={GRID} width={50} />
+                <XAxis dataKey="label" tick={AXIS} interval={phone ? 13 : 7} stroke={GRID} />
+                <YAxis tick={AXIS} unit="%" stroke={GRID} width={phone ? 42 : 50} />
                 <Tooltip content={<Tip />} />
                 <Legend formatter={(v) => name(v)} />
                 {syms.map((s, k) => (
-                  <Line key={s} dataKey={s} name={s} stroke={LINES[k]} strokeWidth={2} dot={false} isAnimationActive={false} />
+                  <Line key={s} dataKey={s} name={s} stroke={LINES[k]} strokeWidth={2.5} dot={false} isAnimationActive={false} />
                 ))}
               </LineChart>
             </ResponsiveContainer>
           </div>
 
-          <div className="card s4">
+          <div className="card s4 o6">
             <h2>Top 5 · {cfg.windowMin}m vs 15m change</h2>
-            <ResponsiveContainer width="100%" height={290}>
+            <ResponsiveContainer width="100%" height={chartH}>
               <BarChart data={top.map((r) => ({ ...r, label: name(r.symbol) }))} margin={{ left: -10 }}>
                 <CartesianGrid stroke={GRID} vertical={false} />
                 <XAxis dataKey="label" tick={AXIS} stroke={GRID} />
@@ -347,50 +406,58 @@ export default function App() {
             </ResponsiveContainer>
           </div>
 
-          <div className="card s8">
-            <h2 style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Signals · winners only (click a coin)</span>
+          <div className="card s8 o2">
+            <h2 style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span>Signals · winners only {phone ? '(tap a coin)' : '(click a coin)'}</span>
               <span className="sortbtn">
-                Sort:{' '}
+                Sort:
                 <button className={sortBy === 'signal' ? 'on' : ''} onClick={() => setSortBy('signal')}>Signal</button>
-                <button className={sortBy === 'quality' ? 'on' : ''} onClick={() => setSortBy('quality')}>Quality score</button>
+                <button className={sortBy === 'quality' ? 'on' : ''} onClick={() => setSortBy('quality')}>Quality</button>
               </span>
             </h2>
-            <div className="scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Coin</th>
-                    <th>Signal</th>
-                    {columns.map(([h]) => <th key={h}>{h}</th>)}
-                    <th>Chart</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {list.map((r) => (
-                    <tr key={r.symbol} className={`${r.qualified ? '' : 'dim'} ${r.symbol === sel.symbol ? 'sel' : ''}`} onClick={() => setSelected(r.symbol)}>
-                      <td title={r.why?.join(' · ')}>{name(r.symbol)}{!r.qualified && r.why?.[0] && <div className="why">{r.why[0]}</div>}</td>
-                      <td><span className={`tag ${strength(r)}`}>{strength(r)}</span></td>
-                      {columns.map(([h, f]) => <td key={h}>{f(r, maxScore)}</td>)}
-                      <td><Spark data={r.spark} up={r.change >= 0} /></td>
+            {phone ? (
+              <div className="coins">
+                {list.map((r) => (
+                  <CoinCard key={r.symbol} r={r} sel={r.symbol === sel.symbol} onSelect={() => pick(r.symbol)} columns={columns} maxScore={maxScore} />
+                ))}
+              </div>
+            ) : (
+              <div className="scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Coin</th>
+                      <th>Signal</th>
+                      {columns.map(([h]) => <th key={h}>{h}</th>)}
+                      <th>Chart</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="sub" style={{ marginTop: 8 }}>
+                  </thead>
+                  <tbody>
+                    {list.map((r) => (
+                      <tr key={r.symbol} className={`${r.qualified ? '' : 'dim'} ${r.symbol === sel.symbol ? 'sel' : ''}`} onClick={() => pick(r.symbol)}>
+                        <td title={r.why?.join(' · ')}>{name(r.symbol)}{!r.qualified && r.why?.[0] && <div className="why">{r.why[0]}</div>}</td>
+                        <td><span className={`tag ${strength(r)}`}>{strength(r)}</span></td>
+                        {columns.map(([h, f]) => <td key={h}>{f(r, maxScore)}</td>)}
+                        <td><Spark data={r.spark} up={r.change >= 0} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div className="sub" style={{ marginTop: 10 }}>
               <b>Quality</b> (0–100) = 60m momentum 20 · 15m trend 20 · 5m confirmation 15 · relative volume 15 · pullback 15 · BTC 10 · spread/liquidity 5.
               {cfg.qStrong}+ Strong candidate · {cfg.qWatch}–{cfg.qStrong - 1} Watch · below {cfg.qWatch} Ignore. Initial weights to test, not validated probabilities.
               <b> Ext</b> warns when a coin already ran far in 1h (3–5% investigate · 5–10% confirm · 10–20% chasing · 20%+ extended): a warning, not a rule.
             </div>
           </div>
 
-          <div className="s4 col">
-            <Quality r={sel} cfg={cfg} />
-            <Plan r={sel} trade={cfg.trade} />
-            <Scorecard sc={snap.scorecard} cfg={cfg} />
-            <Detail r={sel} cfg={cfg} />
-            <div className="card">
+          <div className="col">
+            <div className="o3" id="picked"><Quality r={sel} cfg={cfg} /></div>
+            <div className="o4"><Plan r={sel} trade={cfg.trade} /></div>
+            <div className="o7"><Scorecard sc={snap.scorecard} cfg={cfg} /></div>
+            <div className="o8"><Detail r={sel} cfg={cfg} /></div>
+            <div className="o9 card">
               <h2>Alerts (≥ {cfg.alertPct}%)</h2>
               <div className="alerts">
                 {alerts.length === 0 && <div className="empty">No alert yet</div>}
