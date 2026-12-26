@@ -18,11 +18,11 @@ const price = (p) => (p >= 1000 ? p.toLocaleString(undefined, { maximumFractionD
 // Table columns (spot only). c = server config (thresholds used to colour the filter columns).
 const cols = (c) => [
   ['Price', (r) => `$${price(r.price)}`],
-  ['Quality', (r) => <span className={`qchip ${qcls(r.quality.label)}`} title={`${r.quality.label}: ` + parts(c).map(([k, n]) => `${n} ${r.quality.parts[k]}`).join(' · ')}>{Math.round(r.quality.score)}</span>],
+  ['Quality', (r) => <span className={`qchip ${qcls(r.quality.label)}`} title={`${r.quality.label}: ` + PARTS.map(([k, n]) => `${n} ${r.quality.parts[k]}`).join(' · ')}>{Math.round(r.quality.score)}</span>],
   [`${c.windowMin}m`, (r) => <span className={cls(r.change)}>{pct(r.change)}</span>],
   ['Ext', (r) => (r.ext.level ? <span className={`ext e${r.ext.level}`} title={r.ext.label}>{EXT[r.ext.level]}</span> : '–')],
-  [`${c.trendMin}m`, (r) => <span className={cls(r['c' + c.trendMin])}>{pct(r['c' + c.trendMin])}</span>],
-  [`${c.confirmMin}m`, (r) => <span className={cls(r['c' + c.confirmMin])}>{pct(r['c' + c.confirmMin])}</span>],
+  ['15m', (r) => <span className={cls(r.c15)}>{pct(r.c15)}</span>],
+  ['5m', (r) => <span className={cls(r.c5)}>{pct(r.c5)}</span>],
   ['RSI', (r) => (r.rsi == null ? '–' : <span className={r.rsi > c.maxRsi ? 'down' : ''}>{r.rsi.toFixed(0)}</span>)],
   ['Rel vol', (r) => (r.relVol == null ? '–' : <span className={r.relVol >= c.minRelVol ? 'up' : ''}>{r.relVol.toFixed(1)}×</span>)],
   ['Spread', (r) => (r.spreadPct == null ? '–' : <span className={r.spreadPct > c.maxSpread ? 'down' : ''}>{r.spreadPct.toFixed(3)}%</span>)],
@@ -33,21 +33,18 @@ const cols = (c) => [
   ['Win prob', (r) => (r.prob == null ? '–' : `${Math.round(r.prob * 100)}%`)],
   ['Score', (r, max) => (<>{r.score.toFixed(2)}<span className="bar" style={{ width: Math.max(2, (r.score / max) * 40) }} /></>)],
 ];
-const EXT = ['', 'Investigate', 'Confirm', 'Chasing', 'Extended'];
-const ext = (scale, x) => +(x * scale).toFixed(1); // exhaustion bands are defined on the 1h move
-const hz = (m) => (m >= 60 ? `${m / 60}h` : `${m}m`); // 60 -> 1h, 15 -> 15m
-const MODES = [['spot', 'Next 1 hour'], ['spot15', 'Next 15 min']]; // exhaustion warning bands (warnings only)
+const EXT = ['', 'Investigate', 'Confirm', 'Chasing', 'Extended']; // exhaustion warning bands (warnings only)
 const qcls = (l) => (l === 'Strong candidate' ? 'qs' : l === 'Watch' ? 'qw' : 'qi');
-const parts = (c) => [['momentum', `${c.windowMin}m momentum`, 20], ['trend15', `${c.trendMin}m trend`, 20], ['confirm5', `${c.confirmMin}m confirmation`, 15], ['relVol', 'Relative volume', 15], ['pullback', 'Pullback quality', 15], ['btc', 'BTC condition', 10], ['liquidity', 'Spread / liquidity', 5]];
+const PARTS = [['momentum', '60m momentum', 20], ['trend15', '15m trend', 20], ['confirm5', '5m confirmation', 15], ['relVol', 'Relative volume', 15], ['pullback', 'Pullback quality', 15], ['btc', 'BTC condition', 10], ['liquidity', 'Spread / liquidity', 5]];
 const strength = (r) => (!r.qualified ? 'Watch' : r.consistency >= 0.8 && r.pullback <= 0.3 && r.c5 > 0 ? 'Strong' : 'Good');
 
-function useFeed(mode) {
+function useFeed() {
   const [snap, setSnap] = useState(null);
   const [live, setLive] = useState(false);
   useEffect(() => {
     let ws, timer, dead = false;
     const open = () => {
-      ws = new WebSocket(`${WS_URL}?mode=${mode}`);
+      ws = new WebSocket(`${WS_URL}?mode=spot`);
       ws.onopen = () => setLive(true);
       ws.onmessage = (e) => {
         setSnap(JSON.parse(e.data));
@@ -59,7 +56,7 @@ function useFeed(mode) {
     };
     open();
     return () => ((dead = true), clearTimeout(timer), ws.close());
-  }, [mode]);
+  }, []);
   return { snap, live };
 }
 
@@ -94,7 +91,7 @@ function Plan({ r, trade }) {
   const num = (set) => (e) => set(Math.max(0, +e.target.value || 0));
   return (
     <div className="card">
-      <h2>{name(r.symbol)} · trade plan ({hz(trade.horizonMin)} hold)</h2>
+      <h2>{name(r.symbol)} · trade plan (1h hold)</h2>
       <div className="inputs">
         <label>Capital $<input type="number" value={cap} onChange={num(setCap)} /></label>
         <label>Target %<input type="number" step="0.1" value={tp} onChange={num(setTp)} /></label>
@@ -136,7 +133,7 @@ function Quality({ r, cfg }) {
         </div>
       )}
       <div style={{ marginTop: 8 }}>
-        {parts(cfg).map(([k, label, max]) => (
+        {PARTS.map(([k, label, max]) => (
           <div className="part" key={k}>
             <span>{label}</span>
             <span className="track"><i style={{ width: `${(q.parts[k] / max) * 100}%` }} /></span>
@@ -178,7 +175,7 @@ function Scorecard({ sc, cfg }) {
         </>
       )}
       <div className="sub" style={{ marginTop: 8 }}>
-        Each signal is scored like the trade plan (target +{cfg.trade.target}%, stop −{cfg.trade.stop}%, else sell after {hz(cfg.trade.horizonMin)}), net of {cfg.trade.cost}% fees and slippage. Resets if the server restarts. Signals taken at the same time are correlated, so treat even 50 trades as weak evidence.
+        Each signal is scored like the trade plan (target +{cfg.trade.target}%, stop −{cfg.trade.stop}%, else sell after 1h), net of {cfg.trade.cost}% fees and slippage. Resets if the server restarts. Signals taken at the same time are correlated, so treat even 50 trades as weak evidence.
       </div>
     </div>
   );
@@ -193,7 +190,7 @@ function Detail({ r, cfg }) {
       <div className="big">${price(r.price)}</div>
       <div className={cls(r.change24)}>{pct(r.change24)} <span className="sub">24h</span></div>
       <div className="kv">
-        {[...(cfg.windowMin >= 60 ? ['c5', 'c15', 'c60'] : ['c1', 'c5', 'c15']), 'consistency'].map((k) => (
+        {['c5', 'c15', 'c60', 'consistency'].map((k) => (
           <div key={k}>
             <span>{k === 'consistency' ? 'Trend' : label[k]}</span>
             {k === 'consistency' ? `${Math.round(r.consistency * 100)}%` : <b className={cls(r[k])}>{pct(r[k])}</b>}
@@ -234,7 +231,7 @@ function useMedia(q) {
 }
 
 // One coin as a tap-friendly card (used instead of the table on phones).
-function CoinCard({ r, sel, onSelect, columns, maxScore, stats }) {
+function CoinCard({ r, sel, onSelect, columns, maxScore }) {
   const stat = (h) => {
     const c = columns.find(([x]) => x === h);
     return c ? <div key={h}><span>{h}</span><b>{c[1](r, maxScore)}</b></div> : null;
@@ -252,7 +249,7 @@ function CoinCard({ r, sel, onSelect, columns, maxScore, stats }) {
         <span className={`qchip ${qcls(r.quality.label)}`}>Q {Math.round(r.quality.score)}</span>
         <Spark data={r.spark} up={r.change >= 0} />
       </div>
-      <div className="coin-grid">{stats.map(stat)}</div>
+      <div className="coin-grid">{['15m', '5m', 'RSI', 'Rel vol', 'Spread', '24h'].map(stat)}</div>
       {!r.qualified && r.why?.length > 0 && <div className="why">Not a signal yet: {r.why.join(' · ')}</div>}
     </div>
   );
@@ -265,11 +262,7 @@ export default function App() {
     try { return localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); } catch { return 'dark'; }
   });
   const phone = useMedia('(max-width: 700px)');
-  const [mode, setMode] = useState(() => { try { const m = localStorage.getItem('mode'); return MODES.some(([k]) => k === m) ? m : 'spot'; } catch { return 'spot'; } });
-  const feed = useFeed(mode);
-  const live = feed.live;
-  const snap = feed.snap?.mode === mode ? feed.snap : null; // never show the other view's numbers under this view's labels
-  useEffect(() => { try { localStorage.setItem('mode', mode); } catch {} }, [mode]);
+  const { snap, live } = useFeed();
 
   useEffect(() => {
     document.documentElement.dataset.mode = 'spot';
@@ -285,11 +278,8 @@ export default function App() {
       <div>
         <h1>Crypto Signals · <b>Spot</b></h1>
         <div className="sub hsub">
-          Binance spot USDT pairs · {mode === 'spot15' ? 'next-15-minute' : 'next-hour'} momentum picks{snap && ` · 24h volume ≥ $${usd(snap.config.minVolume)}`}
+          Binance spot USDT pairs · next-hour momentum picks{snap && ` · 24h volume ≥ $${usd(snap.config.minVolume)}`}
         </div>
-      </div>
-      <div className="modes" role="tablist">
-        {MODES.map(([k, label]) => <button key={k} role="tab" aria-selected={mode === k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{label}</button>)}
       </div>
       <div className="hright">
         <span className={`pill ${live && snap?.connected ? 'on' : 'off'}`}>{live && snap?.connected ? '● Live' : '○ Connecting'}</span>
@@ -336,7 +326,7 @@ export default function App() {
           {cfg.learn?.enabled && ` · learning: ${cfg.learn.running ? 'training now' : `last trained ${ago(cfg.learn.lastRun)}`}`}
         </summary>
         <div className="rule">
-          <b>Signal rules:</b> up ≥ {cfg.minChange}% in {cfg.windowMin}m · rising on {cfg.trendMin}m, not falling on {cfg.confirmMin}m · ≥ {Math.round(cfg.minConsistency * 100)}% of steps up · pullback ≤ half the gain ·
+          <b>Signal rules:</b> up ≥ {cfg.minChange}% in {cfg.windowMin}m · rising on 15m, not falling on 5m · ≥ {Math.round(cfg.minConsistency * 100)}% of steps up · pullback ≤ half the gain ·
           RSI ≤ {cfg.maxRsi} · volume ≥ {cfg.minRelVol}× the usual hour · BTC not down more than {-cfg.btcFloor}% · spread ≤ {cfg.maxSpread}%. Winners only.
           Dimmed coins show which rule they miss. A filter, <b>not a guarantee</b>: always use a stop-loss.
           <div className="sub" style={{ marginTop: 4 }}>
@@ -402,7 +392,7 @@ export default function App() {
           </div>
 
           <div className="card s4 o6">
-            <h2>Top 5 · {cfg.windowMin}m vs {cfg.trendMin}m change</h2>
+            <h2>Top 5 · {cfg.windowMin}m vs 15m change</h2>
             <ResponsiveContainer width="100%" height={chartH}>
               <BarChart data={top.map((r) => ({ ...r, label: name(r.symbol) }))} margin={{ left: -10 }}>
                 <CartesianGrid stroke={GRID} vertical={false} />
@@ -411,7 +401,7 @@ export default function App() {
                 <Tooltip content={<Tip />} cursor={{ fill: 'var(--accent-bg)' }} />
                 <Legend />
                 <Bar dataKey="change" name={`${cfg.windowMin}m`} fill="var(--accent)" radius={[4, 4, 0, 0]} isAnimationActive={false} />
-                <Bar dataKey={`c${cfg.trendMin}`} name={`${cfg.trendMin}m`} fill="#4e9bff" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="c15" name="15m" fill="#4e9bff" radius={[4, 4, 0, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -428,7 +418,7 @@ export default function App() {
             {phone ? (
               <div className="coins">
                 {list.map((r) => (
-                  <CoinCard key={r.symbol} r={r} sel={r.symbol === sel.symbol} onSelect={() => pick(r.symbol)} columns={columns} maxScore={maxScore} stats={[`${cfg.trendMin}m`, `${cfg.confirmMin}m`, 'RSI', 'Rel vol', 'Spread', '24h']} />
+                  <CoinCard key={r.symbol} r={r} sel={r.symbol === sel.symbol} onSelect={() => pick(r.symbol)} columns={columns} maxScore={maxScore} />
                 ))}
               </div>
             ) : (
@@ -456,15 +446,15 @@ export default function App() {
               </div>
             )}
             <div className="sub" style={{ marginTop: 10 }}>
-              <b>Quality</b> (0–100) = {parts(cfg).map(([, n, w]) => `${n} ${w}`).join(' · ')}.{' '}
+              <b>Quality</b> (0–100) = 60m momentum 20 · 15m trend 20 · 5m confirmation 15 · relative volume 15 · pullback 15 · BTC 10 · spread/liquidity 5.
               {cfg.qStrong}+ Strong candidate · {cfg.qWatch}–{cfg.qStrong - 1} Watch · below {cfg.qWatch} Ignore. Initial weights to test, not validated probabilities.
-              <b> Ext</b> warns when a coin already ran far in {cfg.windowMin}m ({ext(cfg.scale, 3)}–{ext(cfg.scale, 5)}% investigate · {ext(cfg.scale, 5)}–{ext(cfg.scale, 10)}% confirm · {ext(cfg.scale, 10)}–{ext(cfg.scale, 20)}% chasing · {ext(cfg.scale, 20)}%+ extended): a warning, not a rule.
+              <b> Ext</b> warns when a coin already ran far in 1h (3–5% investigate · 5–10% confirm · 10–20% chasing · 20%+ extended): a warning, not a rule.
             </div>
           </div>
 
           <div className="col">
             <div className="o3" id="picked"><Quality r={sel} cfg={cfg} /></div>
-            <div className="o4"><Plan key={snap.mode} r={sel} trade={cfg.trade} /></div>
+            <div className="o4"><Plan r={sel} trade={cfg.trade} /></div>
             <div className="o7"><Scorecard sc={snap.scorecard} cfg={cfg} /></div>
             <div className="o8"><Detail r={sel} cfg={cfg} /></div>
             <div className="o9 card">

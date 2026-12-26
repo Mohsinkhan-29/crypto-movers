@@ -20,11 +20,10 @@ export const shared = {
 // If Binance returns 451/blocked from your Render region, for spot use:
 //   SPOT_WS=wss://data-stream.binance.vision/ws/!miniTicker@arr
 //   SPOT_REST=https://data-api.binance.vision/api/v3
-// SPOT: steady 1-hour winners that are still climbing.
-const spot = {
+export const profiles = {
+  // SPOT: steady 1-hour winners that are still climbing.
+  spot: {
     name: 'spot',
-    strategy: 'spot', // which rule set in metrics.js
-    useModel: true, // the self-learned model is trained for the 1-hour trade only
     label: 'Spot',
     ws: process.env.SPOT_WS || 'wss://stream.binance.com:9443/ws/!miniTicker@arr',
     rest: process.env.SPOT_REST || 'https://api.binance.com/api/v3',
@@ -51,32 +50,5 @@ const spot = {
     trackMax: num('TRACK_MAX', 5), // how many new signals the live scorecard tracks at once
     minTrades: 50, // completed trades before the scorecard may be trusted
     cooldownMs: min(60),
-    // how the window is read: trend = the shorter window that must be rising, confirm = the shortest that must not be falling
-    trendMin: 15, confirmMin: 5, trendFull: 1, confirmFull: 0.3, // *Full = move (%) that earns full quality marks
-    scale: 1, // size of a typical move vs the 1-hour window (exhaustion bands and quality marks are scaled by it)
-    horizonMin: 60,
-};
-
-export const profiles = {
-  spot,
-  // SPOT 15m: the same idea on a 15-minute window, for a 15-minute trade. Fees are a bigger share of a smaller move,
-  // so the target is small but the break-even hit rate is high. No learned model yet (it is trained on the 1-hour trade).
-  spot15: {
-    ...spot,
-    name: 'spot15',
-    label: 'Spot 15m',
-    useModel: false,
-    windowMs: min(15),
-    horizonMs: min(15),
-    cooldownMs: min(15),
-    horizonMin: 15,
-    minChange: num('SPOT15_MIN_CHANGE', 0.8),
-    alertPct: num('SPOT15_ALERT_PCT', 1.5),
-    maxRsi: num('SPOT15_MAX_RSI', 95),
-    btcFloor: num('SPOT15_BTC_FLOOR', -0.3),
-    target: num('SPOT15_TARGET', 1),
-    stop: num('SPOT15_STOP', 0.6),
-    trendMin: 5, confirmMin: 1, trendFull: 0.5, confirmFull: 0.15,
-    scale: 0.5, // moves scale roughly with the square root of time: 15m is a quarter of the time, half the move
   },
 };

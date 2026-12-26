@@ -7,9 +7,8 @@ import { btcChange, computeRow, customMetrics, sampleSeries, strategies } from '
 const isPair = (s) => /^[A-Z0-9]+USDT$/.test(s); // USDT pairs only, no dated futures (BTCUSDT_2412..)
 
 // One market = one Binance feed (spot or futures) with its own history, rules and alerts.
-export function createMarket(p, books = new Map()) {
-  // `books` can be shared: the 15m and 1h views read the same price history
-  // symbol -> { history:[{t,p}], q, o, h, l }
+export function createMarket(p) {
+  const books = new Map(); // symbol -> { history:[{t,p}], q, o, h, l }
   const alerts = [];
   const lastAlert = new Map();
   const pending = new Map(); // live signals being tracked: symbol -> { t, entry, prob }
@@ -145,7 +144,7 @@ export function createMarket(p, books = new Map()) {
 
   function snapshot() {
     const now = Date.now();
-    const strat = strategies[p.strategy];
+    const strat = strategies[p.name];
     const rows = [];
     let maxSpan = 0;
     const btc = btcChange(books.get('BTCUSDT')?.history, now, p.windowMs); // market direction, same for every coin
@@ -236,12 +235,9 @@ export function createMarket(p, books = new Map()) {
         qStrong: p.qStrong,
         qWatch: p.qWatch,
         customKeys: Object.keys(customMetrics),
-        model: p.useModel ? modelInfo : { enabled: false },
-        learn: p.useModel ? learnStatus : { enabled: false },
-        trade: { target: p.target, stop: p.stop, cost: p.cost, horizonMin: p.horizonMin },
-        trendMin: p.trendMin,
-        confirmMin: p.confirmMin,
-        scale: p.scale,
+        model: modelInfo,
+        learn: learnStatus,
+        trade: { target: p.target, stop: p.stop, cost: p.cost },
       },
       market: {
         count: rows.length,
@@ -261,5 +257,5 @@ export function createMarket(p, books = new Map()) {
     };
   }
 
-  return { p, books, onTicks, seed, startRefreshers, snapshot, restore, setConnected: (v) => (connected = v), book, prepend };
+  return { p, onTicks, seed, startRefreshers, snapshot, restore, setConnected: (v) => (connected = v), book, prepend };
 }

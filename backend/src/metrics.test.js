@@ -54,17 +54,3 @@ const poor = quality({ change: 1.5, c15: 0, c5: 0, relVol: 1, pullback: 1, consi
 assert.ok(poor.score < 10 && poor.label === 'Ignore');
 assert.ok(quality({ change: 25, c15: 1.2, c5: 0.4, relVol: 3, pullback: 0, consistency: 1, btc: 1.5, spreadPct: 0, volume24h: 2e8 }, qp).score < best.score); // extended = lower
 console.log('quality ok');
-
-// 15-minute view: same engine, shorter windows (rising on 5m, not falling on 1m), scaled quality and warning bands
-const s15 = { ...profiles.spot15, maxRsi: 95, minRelVol: 1.2, btcFloor: -0.3, maxSpread: 0.1 };
-const g15 = { change: 1, c5: 0.3, c1: 0.05, consistency: 0.7, pullback: 0.2 };
-assert.ok(strategies.spot.qualify(g15, s15));
-assert.ok(!strategies.spot.qualify({ ...g15, change: 0.5 }, s15)); // below the 0.8% bar
-assert.ok(!strategies.spot.qualify({ ...g15, c1: -0.1 }, s15)); // ticking down right now
-assert.ok(!strategies.spot.qualify({ ...g15, c5: 0 }, s15)); // not rising on 5m
-assert.deepEqual(failed({ ...g15, c5: 0 }, s15), ['not rising on 5m']);
-assert.equal(extension(1 / s15.scale).level, 0); assert.equal(extension(1.6 / s15.scale).level, 1); // 15m bands are half the 1h ones
-const q15 = quality({ change: 2.5, c5: 0.6, c1: 0.2, relVol: 3, pullback: 0, consistency: 1, btc: 0.6, spreadPct: 0, volume24h: 2e8 }, { ...s15, qStrong: 80, qWatch: 65 });
-assert.equal(q15.score, 100);
-assert.equal(s15.useModel, false);
-console.log('15m ok');
