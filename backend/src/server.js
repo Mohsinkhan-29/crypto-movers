@@ -5,7 +5,12 @@ import { startLearner } from './learner.js';
 import { createMarket } from './market.js';
 import { startMock } from './mock.js';
 
-const markets = Object.fromEntries(Object.values(profiles).map((p) => [p.name, createMarket(p)]));
+// 1h and 15m views are separate markets (own rules, alerts, scorecard) reading ONE shared price history.
+const markets = {};
+for (const p of Object.values(profiles)) markets[p.name] = createMarket(p, markets.spot?.books);
+const all = Object.values(markets);
+// What the Binance connection talks to: every market gets every tick; only the first one backfills history.
+const feed = { ...markets.spot, onTicks: (a) => all.forEach((m) => m.onTicks(a)), setConnected: (v) => all.forEach((m) => m.setConnected(v)) };
 
 function connectBinance(m) {
   const ws = new WebSocket(m.p.ws);
@@ -18,11 +23,9 @@ function connectBinance(m) {
   });
 }
 
-for (const m of Object.values(markets)) {
-  await m.restore();
-  if (shared.mock) startMock(m);
-  else (connectBinance(m), m.seed().then(() => m.startRefreshers()));
-}
+for (const m of all) await m.restore();
+if (shared.mock) startMock(feed);
+else (connectBinance(feed), markets.spot.seed().then(() => markets.spot.startRefreshers()));
 
 startLearner();
 
@@ -35,7 +38,7 @@ const server = http.createServer((req, res) => {
   res.end(JSON.stringify({ ok: true, markets: Object.fromEntries(Object.entries(markets).map(([k, m]) => [k, m.snapshot().market.count])) }));
 });
 
-// Client picks its feed with ?mode=spot|futures
+// Client picks its view with ?mode=spot (next hour) | spot15 (next 15 minutes)
 const wss = new WebSocketServer({ server });
 wss.on('connection', (c, req) => {
   const mode = new URL(req.url, 'http://x').searchParams.get('mode');

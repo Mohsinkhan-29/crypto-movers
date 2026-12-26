@@ -117,3 +117,12 @@ tr.dim td { opacity:.62; } tr.dim.sel td, tr.dim:hover td { opacity:1; }
   .card h2 { font-size:12px; }
   .alerts { max-height:none; }
 }
+
+/* ---------- 1 hour / 15 min switch ---------- */
+.modes { display:flex; gap:4px; padding:4px; background:var(--card); border:1px solid var(--line); border-radius:12px; }
+.modes button { border:0; background:none; color:var(--mute); font-size:14px; font-weight:600; padding:8px 16px; border-radius:9px; cursor:pointer; min-height:38px; white-space:nowrap; }
+.modes button.on { background:var(--accent); color:var(--on-accent); }
+@media (max-width:700px) {
+  header { flex-wrap:wrap; }
+  .modes { order:3; width:100%; } .modes button { flex:1; min-height:44px; font-size:15px; padding:8px 6px; }
+}
